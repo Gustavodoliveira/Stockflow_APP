@@ -1,5 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Tabs } from "expo-router";
+import { Tabs, useSegments } from "expo-router";
+import { useEffect, useState } from "react";
+import { getUser } from "@/services/auth";
 
 type IoniconsName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -16,6 +18,14 @@ function TabIcon({
 }
 
 export default function TabsLayout() {
+  const segments = useSegments();
+  const route = segments.join("/");
+  const [canViewReports, setCanViewReports] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getUser().then(user => { if(active) setCanViewReports(["ADMIN","SUPERVISOR"].includes(user?.role.replace(/^ROLE_/,"") ?? "")); }).catch(() => { if(active) setCanViewReports(false); });
+    return () => { active = false; };
+  }, [route]);
   return (
     <Tabs
       screenOptions={{
@@ -69,6 +79,10 @@ export default function TabsLayout() {
           ),
         }}
       />
+      <Tabs.Screen name="relatorios" options={{
+        title: "Relatórios", href: canViewReports ? undefined : null,
+        tabBarIcon: ({ color, size }) => <TabIcon name="bar-chart-outline" color={color} size={size} />,
+      }} />
       <Tabs.Screen
         name="login"
         options={{
