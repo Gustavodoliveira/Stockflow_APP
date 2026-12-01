@@ -1,375 +1,142 @@
+import { useRouter } from "expo-router";
 import Input from "@/components/input";
-import {
-  getLotesByLocalizacao,
-  getLotesByProdutoId,
-  getProdutosByDescription,
-  Lote,
-  Produto,
-} from "@/services/StockApi";
+import Button from "@/components/button";
+import { Deposito, getDepositos, getLotesByIdentificacao, getLotesByLocalizacao, getLotesByProdutoId, getProdutosByDescription, Lote, Produto } from "@/services/StockApi";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useState } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  Image,
-  Modal,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+type Mode = "produto" | "lote" | "localizacao";
 export default function EstoqueScreen() {
+  const router = useRouter();
+  const [mode, setMode] = useState<Mode>("produto");
   const [query, setQuery] = useState("");
-  const [produtos, setProdutos] = useState<Produto[]>([]);
+  const [warehouses, setWarehouses] = useState<Deposito[]>([]);
+  const [warehouse, setWarehouse] = useState<Deposito | null>(null);
+  const [warehouseModal, setWarehouseModal] = useState(false);
+  const [warehouseError, setWarehouseError] = useState("");
+  const [warehouseLoading, setWarehouseLoading] = useState(false);
+  const [products, setProducts] = useState<Produto[]>([]);
+  const [lots, setLots] = useState<Lote[]>([]);
+  const [detailLots, setDetailLots] = useState<Lote[]>([]);
+  const [detailProduct, setDetailProduct] = useState<Produto | null>(null);
   const [loading, setLoading] = useState(false);
-  const [selectedProduto, setSelectedProduto] = useState<Produto | null>(null);
-  const [lotes, setLotes] = useState<Lote[]>([]);
-  const [loadingLotes, setLoadingLotes] = useState(false);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [queryLocalizacao, setQueryLocalizacao] = useState("");
-  const [lotesLocalizacao, setLotesLocalizacao] = useState<Lote[]>([]);
-  const [loadingLocalizacao, setLoadingLocalizacao] = useState(false);
-  const [modalLocalizacaoVisible, setModalLocalizacaoVisible] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [detailError, setDetailError] = useState("");
+  const [searched, setSearched] = useState(false);
+  const generation = useRef(0);
+  const detailGeneration = useRef(0);
+  useEffect(() => { void loadWarehouses(); return () => { generation.current++; detailGeneration.current++; }; }, []);
 
-  async function handleSearch(text: string) {
-    setQuery(text);
-    if (text.trim().length < 2) {
-      setProdutos([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await getProdutosByDescription(text.trim());
-      setProdutos(result);
-    } catch {
-      setProdutos([]);
-    } finally {
-      setLoading(false);
-    }
+  async function loadWarehouses() {
+    setWarehouseLoading(true); setWarehouseError("");
+    try { setWarehouses(await getDepositos()); }
+    catch { setWarehouseError("Não foi possível carregar os galpões. A busca em todos continua disponível."); }
+    finally { setWarehouseLoading(false); }
   }
-
-  async function handleSearchLocalizacao(text: string) {
-    setQueryLocalizacao(text);
-    if (text.trim().length < 2) {
-      setLotesLocalizacao([]);
-      return;
-    }
-    setLoadingLocalizacao(true);
-    setModalLocalizacaoVisible(true);
-    try {
-      const result = await getLotesByLocalizacao(text.trim());
-      setLotesLocalizacao(result);
-    } catch {
-      setLotesLocalizacao([]);
-    } finally {
-      setLoadingLocalizacao(false);
-    }
+  function reset() {
+    generation.current++; detailGeneration.current++;
+    setProducts([]); setLots([]); setDetailProduct(null); setDetailLots([]);
+    setError(""); setSearched(false); setLoading(false); setDetailLoading(false);
   }
-
-  async function handleCardPress(produto: Produto) {
-    setSelectedProduto(produto);
-    setLotes([]);
-    setModalVisible(true);
-    setLoadingLotes(true);
-    try {
-      const result = await getLotesByProdutoId(produto.id);
-      setLotes(result);
-    } catch {
-      setLotes([]);
-    } finally {
-      setLoadingLotes(false);
+  async function search() {
+    const text = query.trim();
+    if (text.length < (mode === "produto" ? 2 : 1)) {
+      setError(mode === "produto" ? "Digite pelo menos dois caracteres do produto." : "Informe o lote ou a localização."); return;
     }
+    const run = ++generation.current;
+    setLoading(true); setError(""); setProducts([]); setLots([]); setSearched(false);
+    try {
+      if (mode === "produto") {
+        const result = await getProdutosByDescription(text, warehouse?.id);
+        if (run === generation.current) setProducts(result);
+      } else {
+        const result = mode === "lote" ? await getLotesByIdentificacao(text, warehouse?.id) : await getLotesByLocalizacao(text, warehouse?.id);
+        if (run === generation.current) setLots(result);
+      }
+      if (run === generation.current) setSearched(true);
+    } catch (e: any) { if (run === generation.current) setError(e?.response?.data?.message ?? "Não foi possível concluir a consulta. Tente novamente."); }
+    finally { if (run === generation.current) setLoading(false); }
   }
-
-  return (
-    <LinearGradient
-      colors={["#0a0a1a", "#0d0d3b", "#1a0a4a", "#2d0a6e", "#1a3a8a"]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.gradient}
-    >
-      <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
-        <View style={styles.header}>
-          <Image
-            source={require("../../assets/images/Logo futurista ASTRALIS com estrela.png")}
-            style={styles.logo}
-            resizeMode="contain"
-          />
-        </View>
-        <View style={styles.content}>
-          <Text style={styles.title}>Bem Vindo ao Estoque</Text>
-          <View style={styles.searchContainer}>
-            <Input
-              placeholder="Consultar produtos"
-              value={query}
-              onChangeText={handleSearch}
-              icon={
-                <Ionicons name="search-outline" size={18} color="#4a6aaa" />
-              }
-            />
-            <Input
-              placeholder="Consultar lotes por localização"
-              value={queryLocalizacao}
-              onChangeText={handleSearchLocalizacao}
-              icon={
-                <Ionicons name="location-outline" size={18} color="#4a6aaa" />
-              }
-            />
-            <Input placeholder="Consultar lote" />
-          </View>
-
-          {loading && (
-            <ActivityIndicator color="#7ec8ff" style={{ marginTop: 24 }} />
-          )}
-
-          <FlatList
-            data={produtos}
-            keyExtractor={(item) => String(item.id)}
-            style={styles.list}
-            renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.card}
-                onPress={() => handleCardPress(item)}
-                activeOpacity={0.7}
-              >
-                <Text style={styles.cardTitle}>{item.descricao}</Text>
-                <Text style={styles.cardSub}>
-                  {item.identificacao} · {item.unidadeMedida}
-                </Text>
-                <Text style={styles.cardSub}>
-                  Localização: {item.localizacao}
-                </Text>
-              </TouchableOpacity>
-            )}
-            ListEmptyComponent={
-              !loading && query.length >= 2 ? (
-                <Text style={styles.empty}>Nenhum produto encontrado.</Text>
-              ) : null
-            }
-          />
-        </View>
-      </SafeAreaView>
-
-      <Modal
-        visible={modalLocalizacaoVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setModalLocalizacaoVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                Lotes em "{queryLocalizacao}"
-              </Text>
-              <TouchableOpacity
-                onPress={() => setModalLocalizacaoVisible(false)}
-              >
-                <Ionicons name="close" size={22} color="#a8d8ff" />
-              </TouchableOpacity>
-            </View>
-            {loadingLocalizacao ? (
-              <ActivityIndicator color="#7ec8ff" style={{ marginTop: 24 }} />
-            ) : lotesLocalizacao.length === 0 ? (
-              <Text style={styles.empty}>Nenhum lote encontrado.</Text>
-            ) : (
-              <ScrollView>
-                {lotesLocalizacao.map((lote) => (
-                  <View key={lote.id} style={styles.loteCard}>
-                    <Text style={styles.loteTitle}>
-                      {lote.produtoNome ?? lote.descricao}
-                    </Text>
-                    <Text style={styles.loteSub}>
-                      Lote: {lote.identificacao}
-                    </Text>
-                    <Text style={styles.loteSub}>
-                      Depósito: {lote.depositoDescricao}
-                    </Text>
-                    <Text style={styles.loteSub}>
-                      Localização: {lote.localizacao}
-                    </Text>
-                    <Text style={styles.loteSub}>
-                      Validade: {lote.dataValidade}
-                    </Text>
-                    <View style={styles.loteRow}>
-                      <Text style={styles.loteBadge}>
-                        Qtd: {lote.quantidade}
-                      </Text>
-                      <Text style={styles.loteBadge}>Saldo: {lote.saldo}</Text>
-                    </View>
-                  </View>
-                ))}
-              </ScrollView>
-            )}
-          </View>
-        </View>
+  async function openProduct(product: Produto) {
+    const run = ++detailGeneration.current;
+    setDetailProduct(product); setDetailLots([]); setDetailError(""); setDetailLoading(true);
+    try { const result = await getLotesByProdutoId(product.id, warehouse?.id); if (run === detailGeneration.current) setDetailLots(result); }
+    catch { if (run === detailGeneration.current) setDetailError("Não foi possível consultar os lotes deste produto."); }
+    finally { if (run === detailGeneration.current) setDetailLoading(false); }
+  }
+  function warehouseLabel() { return warehouse ? warehouse.descricao || warehouse.identificacao || `Depósito ${warehouse.id}` : "Todos os galpões"; }
+  function lotCard(lot: Lote) {
+    return <View key={lot.id} style={styles.card}>
+      <Text style={styles.cardTitle}>{lot.produtoNome ?? `Produto ${lot.identificacaoProduto || lot.produtoId}`}</Text>
+      <Text style={styles.text}>Lote: {lot.identificacao}</Text>
+      {!!lot.descricao && <Text style={styles.text}>{lot.descricao}</Text>}
+      <Text style={styles.warehouse}>Galpão: {lot.depositoDescricao || (lot.depositoId ? `Depósito ${lot.depositoId}` : "Não informado no iApp")}</Text>
+      <Text style={styles.text}>Localização: {lot.localizacao || "Não informada"}</Text>
+      <Text style={styles.text}>Validade: {lot.dataValidade || "Não informada"}</Text>
+      <Text style={styles.text}>Saldo no iApp: {lot.saldo ?? 0}</Text>
+      <Text style={styles.text}>Reservado no Stockflow: {lot.reservado ?? "Não informado"}</Text>
+      <Text style={styles.balance}>Disponível para separar: {lot.disponivel ?? "Não informado"}</Text>
+    </View>;
+  }
+  return <LinearGradient colors={["#0a0a1a", "#0d0d3b", "#1a0a4a", "#1a3a8a"]} style={styles.root}>
+    <SafeAreaView style={styles.root}>
+      <View style={styles.content}>
+        <Text style={styles.title}>Estoque</Text>
+        <Button title="Contagem e cadastro de lotes" onPress={() => router.push("/inventory")} />
+        <TouchableOpacity accessibilityLabel="Selecionar galpão" style={styles.selector} onPress={() => setWarehouseModal(true)}>
+          <Text style={[styles.cardTitle, { flex: 1 }]}>{warehouseLabel()}</Text>
+          <Ionicons name="chevron-down" size={20} color="#9edaff" />
+        </TouchableOpacity>
+        {!!warehouseError && <View><Text style={styles.error}>{warehouseError}</Text><Button title="Carregar galpões novamente" onPress={loadWarehouses} loading={warehouseLoading} /></View>}
+        <View style={styles.tabs}>{(["produto", "lote", "localizacao"] as Mode[]).map(option =>
+          <TouchableOpacity key={option} style={[styles.tab, mode === option && styles.active]} onPress={() => { reset(); setMode(option); setQuery(""); }}>
+            <Text style={styles.tabText}>{option === "produto" ? "Produto" : option === "lote" ? "Lote" : "Localização"}</Text>
+          </TouchableOpacity>)}</View>
+        <Input value={query} onChangeText={text => { reset(); setQuery(text); }}
+          placeholder={mode === "produto" ? "Nome do produto" : mode === "lote" ? "Código do lote" : "Localização, ex.: A1"}
+          onSubmitEditing={search} returnKeyType="search" autoCorrect={false} />
+        <Button title="Pesquisar" onPress={search} loading={loading} />
+        <Text style={styles.hint}>{warehouse ? `Consulta no galpão ${warehouseLabel()}` : "Consulta em todos os depósitos da empresa"}</Text>
+        {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
+        {mode === "produto" ? <FlatList data={products} keyExtractor={item => String(item.id)}
+          renderItem={({ item }) => <TouchableOpacity style={styles.card} onPress={() => openProduct(item)}>
+            <Text style={styles.cardTitle}>{item.descricao}</Text><Text style={styles.text}>{item.identificacao} · {item.unidadeMedida}</Text>
+            <Text style={styles.hint}>Ver lotes e galpões</Text>
+          </TouchableOpacity>} ListEmptyComponent={searched && !loading && !error ? <Text style={styles.text}>Nenhum produto encontrado neste filtro.</Text> : null} />
+        : <FlatList data={lots} keyExtractor={item => String(item.id)} renderItem={({ item }) => lotCard(item)}
+          ListEmptyComponent={searched && !loading && !error ? <Text style={styles.text}>Nenhum lote encontrado neste filtro.</Text> : null} />}
+      </View>
+      <Modal visible={warehouseModal} transparent animationType="slide" onRequestClose={() => setWarehouseModal(false)}>
+        <View style={styles.overlay}><View style={styles.modal}>
+          <View style={styles.modalHeader}><Text style={styles.cardTitle}>Selecionar galpão</Text><TouchableOpacity accessibilityLabel="Fechar seleção" onPress={() => setWarehouseModal(false)}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity></View>
+          {warehouseLoading && <ActivityIndicator color="#9edaff" />}
+          <TouchableOpacity style={styles.card} onPress={() => { reset(); setWarehouse(null); setWarehouseModal(false); }}><Text style={styles.cardTitle}>Todos os galpões {warehouse === null ? "✓" : ""}</Text></TouchableOpacity>
+          <FlatList data={warehouses} keyExtractor={item => String(item.id)} renderItem={({ item }) =>
+            <TouchableOpacity style={styles.card} onPress={() => { reset(); setWarehouse(item); setWarehouseModal(false); }}>
+              <Text style={styles.cardTitle}>{item.descricao || item.identificacao || `Depósito ${item.id}`} {warehouse?.id === item.id ? "✓" : ""}</Text>
+              {!!item.identificacao && <Text style={styles.text}>{item.identificacao}</Text>}
+            </TouchableOpacity>} />
+        </View></View>
       </Modal>
-
-      <Modal
-        visible={modalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>
-                {selectedProduto?.descricao}
-              </Text>
-              <TouchableOpacity onPress={() => setModalVisible(false)}>
-                <Ionicons name="close" size={22} color="#a8d8ff" />
-              </TouchableOpacity>
-            </View>
-
-            {loadingLotes ? (
-              <ActivityIndicator color="#7ec8ff" style={{ marginTop: 24 }} />
-            ) : lotes.length === 0 ? (
-              <Text style={styles.empty}>Nenhum lote encontrado.</Text>
-            ) : (
-              <ScrollView>
-                {lotes.map((lote) => (
-                  <View key={lote.id} style={styles.loteCard}>
-                    <Text style={styles.loteTitle}>{lote.identificacao}</Text>
-                    <Text style={styles.loteSub}>
-                      Depósito: {lote.depositoDescricao}
-                    </Text>
-                    <Text style={styles.loteSub}>
-                      Localização: {lote.localizacao}
-                    </Text>
-                    <Text style={styles.loteSub}>
-                      Validade: {lote.dataValidade}
-                    </Text>
-                    <View style={styles.loteRow}>
-                      <Text style={styles.loteBadge}>
-                        Qtd: {lote.quantidade}
-                      </Text>
-                      <Text style={styles.loteBadge}>Saldo: {lote.saldo}</Text>
-                    </View>
-                  </View>
-                ))}
-              </ScrollView>
-            )}
-          </View>
-        </View>
+      <Modal visible={detailProduct !== null} transparent animationType="slide" onRequestClose={() => { detailGeneration.current++; setDetailProduct(null); }}>
+        <View style={styles.overlay}><View style={styles.modal}>
+          <View style={styles.modalHeader}><Text style={[styles.cardTitle, { flex: 1 }]}>{detailProduct?.descricao}</Text><TouchableOpacity accessibilityLabel="Fechar lotes" onPress={() => { detailGeneration.current++; setDetailProduct(null); }}><Ionicons name="close" size={24} color="#fff" /></TouchableOpacity></View>
+          <Text style={styles.hint}>{warehouseLabel()}</Text>
+          {detailLoading ? <ActivityIndicator color="#9edaff" /> : <ScrollView>{detailError ? <Text style={styles.error}>{detailError}</Text> : detailLots.length ? detailLots.map(lotCard) : <Text style={styles.text}>Nenhum lote com saldo neste filtro.</Text>}</ScrollView>}
+        </View></View>
       </Modal>
-    </LinearGradient>
-  );
+    </SafeAreaView>
+  </LinearGradient>;
 }
-
 const styles = StyleSheet.create({
-  gradient: { flex: 1 },
-  container: { flex: 1 },
-  header: { paddingHorizontal: 16, paddingTop: 12, alignItems: "flex-start" },
-  logo: { width: 80, height: 80 },
-  content: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "flex-start",
-    paddingTop: 32,
-  },
-  searchContainer: {
-    width: "100%",
-    paddingHorizontal: 28,
-    marginTop: 24,
-    gap: 12,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#a8d8ff",
-    letterSpacing: 2,
-    textAlign: "center",
-  },
-  list: {
-    width: "100%",
-    paddingHorizontal: 28,
-    marginTop: 16,
-  },
-  card: {
-    backgroundColor: "rgba(255,255,255,0.06)",
-    borderWidth: 1,
-    borderColor: "#1a3a8a",
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 10,
-  },
-  cardTitle: {
-    color: "#e0f0ff",
-    fontSize: 15,
-    fontWeight: "bold",
-  },
-  cardSub: {
-    color: "#7a9aaa",
-    fontSize: 12,
-    marginTop: 2,
-  },
-  empty: {
-    color: "#4a5a8a",
-    textAlign: "center",
-    marginTop: 32,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.6)",
-    justifyContent: "flex-end",
-  },
-  modalContainer: {
-    backgroundColor: "#0d0d3b",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: 20,
-    maxHeight: "75%",
-    borderTopWidth: 1,
-    borderColor: "#1a3a8a",
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  modalTitle: {
-    color: "#a8d8ff",
-    fontSize: 16,
-    fontWeight: "bold",
-    flex: 1,
-    marginRight: 8,
-  },
-  loteCard: {
-    backgroundColor: "rgba(255,255,255,0.05)",
-    borderWidth: 1,
-    borderColor: "#1a3a8a",
-    borderRadius: 10,
-    padding: 12,
-    marginBottom: 10,
-  },
-  loteTitle: {
-    color: "#e0f0ff",
-    fontSize: 14,
-    fontWeight: "bold",
-    marginBottom: 4,
-  },
-  loteSub: {
-    color: "#7a9aaa",
-    fontSize: 12,
-    marginTop: 2,
-  },
-  loteRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 8,
-  },
-  loteBadge: {
-    color: "#7ec8ff",
-    fontSize: 12,
-    backgroundColor: "rgba(126,200,255,0.1)",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
+  root: { flex: 1 }, content: { flex: 1, padding: 20, gap: 12 }, title: { color: "#e0f0ff", fontSize: 26, fontWeight: "800" },
+  selector: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderWidth: 1, borderColor: "#467cb5", borderRadius: 10, padding: 14 },
+  tabs: { flexDirection: "row", gap: 7 }, tab: { flex: 1, paddingVertical: 11, backgroundColor: "#17264a", borderRadius: 9, alignItems: "center" }, active: { backgroundColor: "#386ebd" }, tabText: { color: "#fff", fontWeight: "600" },
+  card: { backgroundColor: "#142142", padding: 14, borderRadius: 10, borderWidth: 1, borderColor: "#355b84", marginVertical: 5, gap: 6 },
+  cardTitle: { color: "#e0f0ff", fontWeight: "700", fontSize: 15 }, text: { color: "#b4d0eb", fontSize: 13 }, hint: { color: "#9ab5d7", fontSize: 12 }, warehouse: { color: "#9edaff", fontWeight: "600", fontSize: 13 }, balance: { color: "#8ef2b6", fontSize: 14, fontWeight: "700" },
+  error: { color: "#ffacac", fontSize: 13 }, overlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "center", padding: 18 }, modal: { backgroundColor: "#0d1630", borderRadius: 15, padding: 18, height: "80%", gap: 12 }, modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
 });

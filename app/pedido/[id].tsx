@@ -1,400 +1,256 @@
-import {
-  atualizarStatusInterno,
-  finalizarPedido,
-  getRawOrder,
-  SincOrder,
-} from "@/services/Order";
-import { getAllUsers, UserListItem } from "@/services/UserApi";
+import { getRawOrder, saveOrderSeparation, refreshOrderProductLots, cancelOrder, markOrderBilled, scanOrderLot, downloadOrderReceipt, orderStatusLabel, SincOrder, SeparationRequest } from "@/services/Order";
+import { getUser } from "@/services/auth";
 import { Ionicons } from "@expo/vector-icons";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-
-const CACHE_KEY = "@pedidos_cache";
 
 export default function SeparacaoScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-
   const [pedido, setPedido] = useState<SincOrder | null>(null);
-  const [selectedUser, setSelectedUser] = useState<UserListItem | null>(null);
-  const [loadingPedido, setLoadingPedido] = useState(true);
-  const [finalizando, setFinalizando] = useState(false);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [canCancel, setCanCancel] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [canEdit, setCanEdit] = useState(false);
+  const [error, setError] = useState("");
+  const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [scans, setScans] = useState<Record<string, string>>({});
+  const [scanErrors, setScanErrors] = useState<Record<string, string>>({});
 
-  type ItemBipeState = {
-    input: string;
-    confirmed: boolean;
-    error: string | null;
-  };
-  const [itemBipe, setItemBipe] = useState<Record<string, ItemBipeState>>({});
-
-  function getBipe(itemId: string): ItemBipeState {
-    return itemBipe[itemId] ?? { input: "", confirmed: false, error: null };
-  }
-
-  function setItemInput(itemId: string, value: string) {
-    setItemBipe((prev) => ({
-      ...prev,
-      [itemId]: { ...getBipe(itemId), input: value, error: null },
-    }));
-  }
-
-  function confirmarBipe(itemId: string, loteSistema: string | undefined) {
-    const current = getBipe(itemId);
-    const valor = current.input.trim();
-    if (!valor) return;
-
-    if (!loteSistema) {
-      setItemBipe((prev) => ({
-        ...prev,
-        [itemId]: {
-          input: "",
-          confirmed: false,
-          error: "Este item não possui lote informado pelo sistema.",
-        },
-      }));
-      return;
-    }
-
-    if (valor.toLowerCase() !== loteSistema.trim().toLowerCase()) {
-      setItemBipe((prev) => ({
-        ...prev,
-        [itemId]: {
-          input: "",
-          confirmed: false,
-          error: `Lote incorreto. Esperado: ${loteSistema}`,
-        },
-      }));
-      return;
-    }
-
-    setItemBipe((prev) => ({
-      ...prev,
-      [itemId]: { input: "", confirmed: true, error: null },
-    }));
+  function hydrate(order: SincOrder) {
+    setPedido(order);
+    const next: Record<string, string> = {}, nextNotes: Record<string, string> = {};
+    order.itens.forEach(item => {
+      nextNotes[item.id] = item.separationNote ?? "";
+      item.reservas?.forEach(r => { next[r.id] = String(r.separatedQuantity ?? 0); });
+    });
+    setQuantities(next); setNotes(nextNotes); setScans({}); setScanErrors({});
   }
 
   useEffect(() => {
-    async function loadPedido() {
-      if (!id) return;
-      setLoadingPedido(true);
+    let active = true;
+    (async () => {
+      if (!id) { setError("Pedido não informado."); setLoading(false); return; }
       try {
-        // Carrega dados atualizados da API
-        const order = await getRawOrder(id);
-        console.log("=== getRawOrder response ===");
-        console.log(JSON.stringify(order, null, 2));
-        if (order.itens?.length) {
-          console.log("=== Primeiro item ===");
-          console.log(JSON.stringify(order.itens[0], null, 2));
-        }
-        setPedido(order);
-
-        // Ao abrir o pedido, marca statusInterno como "separacao"
-        if (order.statusInterno !== "completo") {
-          try {
-            await atualizarStatusInterno(order.id, "separacao");
-            order.statusInterno = "separacao";
-          } catch {}
-        }
-
-        // Se já tem separador, busca os usuários e pré-seleciona
-        if (order.userId) {
-          const allUsers = await getAllUsers();
-          const separador = allUsers.find((u) => u.id === order.userId) ?? null;
-          setSelectedUser(separador);
-        }
-      } catch (e) {
-        console.log("Erro ao carregar pedido:", e);
-        // Fallback para cache
-        try {
-          const cached = await AsyncStorage.getItem(CACHE_KEY);
-          if (cached) {
-            const pedidos: SincOrder[] = JSON.parse(cached);
-            const found = pedidos.find((p) => p.id === id) ?? null;
-            setPedido(found);
-          }
-        } catch {}
-      } finally {
-        setLoadingPedido(false);
-      }
-    }
-    loadPedido();
+        const [order, user] = await Promise.all([getRawOrder(id), getUser()]);
+        if (!active) return;
+        hydrate(order);
+        setIsAdmin(user?.role === "ADMIN");
+        setCanEdit(!["cancelado", "faturado"].includes(order.statusInterno ?? "") && !!order.userId && !!user && (user.role === "ADMIN" || user.id === order.userId));
+        setCanCancel(!["cancelado", "faturado"].includes(order.statusInterno ?? "") && !!user && (user.role === "ADMIN" || user.id === order.userId));
+      } catch { if (active) setError("Não foi possível carregar o pedido. Volte e tente novamente."); }
+      finally { if (active) setLoading(false); }
+    })();
+    return () => { active = false; };
   }, [id]);
 
-  async function openUserModal() {
-    // seleção feita na tela de pedidos
+  function quantity(reservationId: string): number {
+    const text = quantities[reservationId] ?? "0";
+    return /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : 0;
   }
-
-  const itenComLote = pedido?.itens.filter((item) => item.lote) ?? [];
-  const todosConfirmados =
-    itenComLote.length > 0 &&
-    itenComLote.every((item) => getBipe(item.id).confirmed);
-
-  async function handleSalvar() {
-    if (!pedido) return;
-    setFinalizando(true);
-    const novoStatus = todosConfirmados ? "completo" : "incompleto";
-    try {
-      await atualizarStatusInterno(pedido.id, novoStatus);
-      setPedido((prev) =>
-        prev ? { ...prev, statusInterno: novoStatus } : prev,
-      );
-      if (todosConfirmados) {
-        await finalizarPedido(pedido.id);
-      }
-      Alert.alert(
-        "Salvo",
-        todosConfirmados
-          ? "Pedido finalizado com todos os lotes confirmados!"
-          : "Progresso salvo. Pedido marcado como incompleto.",
-        [{ text: "OK", onPress: () => router.replace("/(tabs)/pedidos") }],
-      );
-    } catch {
-      Alert.alert("Erro", "Não foi possível salvar. Tente novamente.");
-    } finally {
-      setFinalizando(false);
+  async function scan(reservationId: string, lot: string, reserved: number) {
+    if (!pedido || !canEdit || saving || scanning || refreshing) return;
+    const amountText = quantities[reservationId] ?? "0";
+    const amount = amountText === "0" ? reserved : Number(amountText);
+    if (!/^\d+$/.test(amountText) || !Number.isSafeInteger(amount) || amount <= 0 || amount > reserved) {
+      setScanErrors(previous => ({ ...previous, [reservationId]: `Informe uma quantidade de 1 a ${reserved}.` })); return;
     }
+    setScanning(reservationId);
+    try {
+      const result = await scanOrderLot(pedido.id, reservationId, scans[reservationId] ?? "", amount);
+      setQuantities(previous => ({ ...previous, [reservationId]: String(result.quantity) }));
+      setPedido(previous => previous ? { ...previous, itens: previous.itens.map(item => ({ ...item,
+        reservas: item.reservas?.map(r => r.id === reservationId ? { ...r, scannedLot: result.scannedLot,
+          scannedAt: result.scannedAt, scannedBy: result.actorName, scannedQuantity: result.quantity } : r),
+      })) } : previous);
+      setScans(previous => ({ ...previous, [reservationId]: "" }));
+      setScanErrors(previous => ({ ...previous, [reservationId]: "" }));
+    } catch (e: any) { setScanErrors(previous => ({ ...previous, [reservationId]: e?.response?.data?.message ?? "Bipagem não registrada. Confira a conexão e tente novamente." })); }
+    finally { setScanning(null); }
+  }
+  async function downloadReceipt() {
+    if (!pedido || downloading) return;
+    setDownloading(true);
+    try { await downloadOrderReceipt(pedido.id); }
+    catch (e) { Alert.alert("Não foi possível abrir o cupom", (e as Error).message); }
+    finally { setDownloading(false); }
+  }
+  const totalMissing = pedido?.itens.reduce((sum, item) => sum + Math.max(0, item.qtde -
+    (item.reservas ?? []).reduce((amount, r) => amount + quantity(r.id), 0)), 0) ?? 0;
+
+  function buildRequest(submitForCheck: boolean): SeparationRequest {
+    if (!pedido) throw new Error("Pedido não carregado.");
+    return { submitForCheck, items: pedido.itens.map(item => ({
+        itemId: item.id, note: notes[item.id] ?? "", reservations: (item.reservas ?? []).map(r => {
+          const text = quantities[r.id] ?? "0", amount = Number(text);
+          if (!/^\d+$/.test(text) || !Number.isSafeInteger(amount) || amount > r.quantity)
+            throw new Error(`Informe uma quantidade de 0 a ${r.quantity} para o lote ${r.lote}.`);
+          if (amount > 0 && (!r.scannedLot || amount > (r.scannedQuantity ?? 0)))
+            throw new Error(`Bipe o lote ${r.lote} para confirmar esta quantidade.`);
+          return { reservationId: r.id, separatedQuantity: amount };
+        }),
+      })) };
   }
 
-  function handleUserSelect(_user: UserListItem) {}
-  async function handleConfirmSave() {}
-  function handleConfirmCancel() {}
-
-  if (loadingPedido) {
-    return (
-      <LinearGradient
-        colors={["#0a0a1a", "#0d0d3b", "#1a0a4a", "#2d0a6e", "#1a3a8a"]}
-        style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
-      >
-        <ActivityIndicator color="#7ec8ff" size="large" />
-      </LinearGradient>
-    );
+  async function save(submitForCheck: boolean) {
+    if (!pedido || !canEdit || saving || scanning || refreshing) return;
+    let request: SeparationRequest;
+    try { request = buildRequest(submitForCheck); }
+    catch (e) { Alert.alert("Quantidade inválida", (e as Error).message); return; }
+    setSaving(true);
+    try {
+      const saved = await saveOrderSeparation(pedido.id, request);
+      hydrate(saved);
+      Alert.alert("Salvo", submitForCheck
+        ? `${orderStatusLabel(saved.statusInterno)}. OK. Separação registrada. A conferência e a baixa de estoque ficam no iApp.`
+        : "Andamento da separação salvo.",
+        submitForCheck ? [{ text: "Abrir cupom 80 mm", onPress: () => { void downloadReceipt(); } },
+          { text: "Voltar aos pedidos", onPress: () => router.replace("/(tabs)/pedidos") }] : undefined);
+    } catch (e: any) { Alert.alert("Não foi possível salvar", e?.response?.data?.message ?? "Verifique a conexão e tente novamente."); }
+    finally { setSaving(false); }
   }
 
-  if (!pedido) {
-    return (
-      <LinearGradient
-        colors={["#0a0a1a", "#0d0d3b", "#1a0a4a", "#2d0a6e", "#1a3a8a"]}
-        style={{ flex: 1, justifyContent: "center", alignItems: "center" }}
-      >
-        <ActivityIndicator color="#7ec8ff" />
-      </LinearGradient>
-    );
+  async function refreshProduct(itemId: string) {
+    if (!pedido || !canEdit || saving || scanning || refreshing) return;
+    let draft: SeparationRequest;
+    try { draft = buildRequest(false); }
+    catch (e) { Alert.alert("Salve a separação", (e as Error).message); return; }
+    setRefreshing(itemId);
+    try {
+      await saveOrderSeparation(pedido.id, draft);
+      const updated = await refreshOrderProductLots(pedido.id, itemId);
+      hydrate(updated);
+      const item = updated.itens.find(product => product.id === itemId);
+      Alert.alert("Busca concluída", item && item.reservedQuantity < item.qtde
+        ? `Ainda faltam lotes para ${item.qtde - item.reservedQuantity} ${item.unidade ?? ""}. O andamento foi preservado.`
+        : "Lotes disponíveis reservados. Continue a separação.");
+    } catch (e: any) { Alert.alert("Não foi possível atualizar os lotes", e?.response?.data?.message ?? "O andamento salvo foi preservado. Tente novamente."); }
+    finally { setRefreshing(null); }
   }
 
-  return (
-    <LinearGradient
-      colors={["#0a0a1a", "#0d0d3b", "#1a0a4a", "#2d0a6e", "#1a3a8a"]}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={styles.gradient}
-    >
-      <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => router.replace("/(tabs)/pedidos")}
-            style={styles.backBtn}
-          >
-            <Ionicons name="arrow-back" size={24} color="#7ec8ff" />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Separação</Text>
+  function confirmBilled() {
+    if (!pedido || !isAdmin || saving || scanning || refreshing) return;
+    Alert.alert("Confirmar pedido faturado?", "Confirme que o pedido já foi faturado e o saldo dos lotes atualizado no iApp. Esta ação libera as reservas internas do Stockflow e bloqueia alterações na separação."
+      + (pedido.statusInterno === "separado_com_pendencias" ? " Há pendências de separação registradas neste pedido; confira os dados no iApp." : ""), [
+      { text: "Voltar", style: "cancel" },
+      { text: "Marcar como faturado", onPress: async () => {
+        setSaving(true);
+        try {
+          hydrate(await markOrderBilled(pedido.id)); setCanEdit(false); setCanCancel(false);
+          Alert.alert("Faturado", "Status registrado e reservas liberadas no Stockflow. O histórico e o cupom foram preservados.");
+        } catch (e: any) { Alert.alert("Não foi possível registrar o faturamento", e?.response?.data?.message ?? "Confira a conexão e tente novamente."); }
+        finally { setSaving(false); }
+      } },
+    ]);
+  }
+
+  function confirmCancel() {
+    if (!pedido || !canCancel || saving || scanning || refreshing) return;
+    if (!cancelReason.trim()) { Alert.alert("Informe o motivo", "Preencha o motivo do cancelamento."); return; }
+    Alert.alert("Cancelar pedido no Stockflow?", "As reservas serão liberadas. O cancelamento no iApp também deve ser feito lá.", [
+      { text: "Voltar", style: "cancel" },
+      { text: "Cancelar pedido", style: "destructive", onPress: async () => {
+        setSaving(true);
+        try { hydrate(await cancelOrder(pedido.id, cancelReason.trim())); setCanEdit(false); setCanCancel(false); Alert.alert("Cancelado", "Pedido cancelado no Stockflow e reservas liberadas."); }
+        catch (e: any) { Alert.alert("Não foi possível cancelar", e?.response?.data?.message ?? "Tente novamente."); }
+        finally { setSaving(false); }
+      } },
+    ]);
+  }
+
+  return <LinearGradient colors={["#0a0a1a", "#0d0d3b", "#1a0a4a", "#1a3a8a"]} style={styles.gradient}>
+    <SafeAreaView style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.replace("/(tabs)/pedidos")}><Ionicons name="arrow-back" size={24} color="#7ec8ff" /></TouchableOpacity>
+        <Text style={styles.headerTitle}>Separação do pedido</Text>
+      </View>
+      {loading ? <ActivityIndicator color="#7ec8ff" /> : !pedido ? <Text style={styles.value}>{error}</Text> :
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.card}>
+          <Text style={styles.value}>Pedido {pedido.numeroPedido}</Text>
+          <Text style={styles.label}>{pedido.nomeCliente ?? "Cliente não informado"}</Text>
+          <Text style={styles.value}>{orderStatusLabel(pedido.statusInterno)}</Text>
+          <Text style={styles.itemSub}>{pedido.statusInterno === "faturado" ? "Faturamento confirmado. Reservas internas liberadas; histórico preservado." : pedido.statusInterno === "cancelado" ? "Pedido cancelado. Reservas liberadas." : totalMissing > 0 ? "Há itens faltantes. Busque lotes novamente por produto ou conclua com pendências." : "Todos os itens separados. Conclua para registrar o OK e gerar o cupom."}</Text>
+          {pedido.billedAt && <Text style={styles.bipeConfirmed}>Faturamento confirmado por {pedido.billedByName} em {new Date(pedido.billedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</Text>}
+          {pedido.statusInterno === "cancelado" && <Text style={styles.bipeError}>Cancelado por {pedido.cancelledByName}{pedido.cancelledAt ? ` em ${new Date(pedido.cancelledAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}: {pedido.cancellationReason}</Text>}
+          {!canEdit && !["cancelado", "faturado"].includes(pedido.statusInterno ?? "") && <Text style={styles.bipeError}>{pedido.userId ? "Somente o separador atribuído ou o administrador pode editar." : "Aguardando atribuição de separador."}</Text>}
         </View>
-
-        <ScrollView contentContainerStyle={styles.content}>
-          {/* Info do pedido */}
-          <View style={styles.card}>
-            <Text style={styles.label}>Pedido</Text>
-            <Text style={styles.value}>{pedido.numeroPedido}</Text>
-
-            <Text style={styles.label}>Cliente</Text>
-            <Text style={styles.value}>{pedido.nomeCliente || "-"}</Text>
-
-            <Text style={styles.label}>Status</Text>
-            <Text style={styles.value}>{pedido.status || "-"}</Text>
-
-            {pedido.dataPrevisao && (
-              <>
-                <Text style={styles.label}>Previsão</Text>
-                <Text style={styles.value}>{pedido.dataPrevisao}</Text>
-              </>
-            )}
-
-            <Text style={styles.label}>Total</Text>
-            <Text style={styles.value}>R$ {pedido.valorTotal}</Text>
-
-            {/* Tag statusInterno */}
-            {pedido.statusInterno && (
-              <View
-                style={[
-                  styles.statusTag,
-                  pedido.statusInterno === "completo" &&
-                    styles.statusTagCompleto,
-                  pedido.statusInterno === "incompleto" &&
-                    styles.statusTagIncompleto,
-                  pedido.statusInterno === "separacao" &&
-                    styles.statusTagSeparacao,
-                ]}
-              >
-                <Text style={styles.statusTagText}>
-                  {pedido.statusInterno === "completo"
-                    ? "Completo"
-                    : pedido.statusInterno === "incompleto"
-                      ? "Incompleto"
-                      : "Em Separação"}
-                </Text>
-              </View>
-            )}
-          </View>
-
-          {/* Separador */}
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Separador</Text>
-            {selectedUser ? (
-              <View style={styles.separadorRow}>
-                <Ionicons
-                  name="person-circle-outline"
-                  size={28}
-                  color="#7ec8ff"
-                />
-                <Text style={styles.separadorName}>{selectedUser.name}</Text>
-              </View>
-            ) : (
-              <Text style={styles.value}>Nenhum separador definido</Text>
-            )}
-          </View>
-
-          {/* Itens do pedido */}
-          {pedido.itens && pedido.itens.length > 0 && (
-            <View style={styles.card}>
-              <Text style={styles.sectionTitle}>
-                Itens ({pedido.itens.length})
-              </Text>
-              {pedido.itens.map((item) => {
-                const bipe = getBipe(item.id);
-                return (
-                  <View
-                    key={item.id}
-                    style={[
-                      styles.itemRow,
-                      bipe.confirmed && styles.itemRowConfirmed,
-                      bipe.error != null && styles.itemRowError,
-                    ]}
-                  >
-                    <View style={styles.itemHeader}>
-                      <Text style={styles.itemName}>
-                        {item.nomeProduto || `Produto ${item.produto}`}
-                      </Text>
-                      {bipe.confirmed && (
-                        <Ionicons
-                          name="checkmark-circle"
-                          size={20}
-                          color="#4cff8f"
-                        />
-                      )}
-                      {bipe.error && (
-                        <Ionicons
-                          name="close-circle"
-                          size={20}
-                          color="#ff6b6b"
-                        />
-                      )}
-                    </View>
-                    <Text style={styles.itemQtde}>Qtde: {item.qtde}</Text>
-                    <Text style={styles.itemSub}>Lote: {item.lote ?? "-"}</Text>
-                    <Text style={styles.itemSub}>
-                      Validade: {item.dataValidade ?? "-"}
-                    </Text>
-                    <Text style={styles.itemSub}>
-                      Localização: {item.localizacao ?? "-"}
-                    </Text>
-
-                    {/* Bipagem por item */}
-                    {!bipe.confirmed && (
-                      <View style={styles.bipeRow}>
-                        <TextInput
-                          style={[
-                            styles.bipeInput,
-                            bipe.error != null && styles.bipeInputError,
-                          ]}
-                          placeholder="Bipe o lote..."
-                          placeholderTextColor="#557aa0"
-                          value={bipe.input}
-                          onChangeText={(t) => setItemInput(item.id, t)}
-                          onSubmitEditing={() =>
-                            confirmarBipe(item.id, item.lote)
-                          }
-                          returnKeyType="done"
-                          autoCapitalize="characters"
-                          autoCorrect={false}
-                        />
-                        <TouchableOpacity
-                          style={styles.bipeBtn}
-                          onPress={() => confirmarBipe(item.id, item.lote)}
-                        >
-                          <Ionicons
-                            name="checkmark"
-                            size={22}
-                            color="#0a0a1a"
-                          />
-                        </TouchableOpacity>
-                      </View>
-                    )}
-                    {bipe.error && (
-                      <Text style={styles.bipeError}>{bipe.error}</Text>
-                    )}
-                    {bipe.confirmed && (
-                      <Text style={styles.bipeConfirmed}>Lote confirmado!</Text>
-                    )}
-                  </View>
-                );
-              })}
-            </View>
-          )}
-          {/* Botão Salvar */}
-          <TouchableOpacity
-            style={[
-              styles.finalizarBtn,
-              todosConfirmados
-                ? styles.finalizarBtnCompleto
-                : styles.finalizarBtnIncompleto,
-            ]}
-            onPress={handleSalvar}
-            disabled={finalizando}
-          >
-            {finalizando ? (
-              <ActivityIndicator color="#0a0a1a" />
-            ) : (
-              <>
-                <Ionicons
-                  name={todosConfirmados ? "checkmark-done" : "save-outline"}
-                  size={22}
-                  color="#0a0a1a"
-                />
-                <Text style={styles.finalizarBtnText}>
-                  {todosConfirmados
-                    ? "Finalizar Pedido"
-                    : `Salvar como Incompleto (${Object.values(itemBipe).filter((b) => b.confirmed).length}/${itenComLote.length} lotes)`}
-                </Text>
-              </>
-            )}
+        {pedido.itens.map(item => {
+          const reserved = (item.reservas ?? []).reduce((sum, r) => sum + r.quantity, 0);
+          const picked = (item.reservas ?? []).reduce((sum, r) => sum + quantity(r.id), 0);
+          const missing = Math.max(0, item.qtde - picked);
+          return <View key={item.id} style={styles.card}>
+            <Text style={styles.itemName}>{item.nomeProduto ?? `Produto ${item.produto}`}</Text>
+            <Text style={styles.itemQtde}>Pedido: {item.qtde} · Reservado: {reserved} · Separado: {picked} {item.unidade ?? ""}</Text>
+            <Text style={missing > 0 ? styles.bipeError : styles.bipeConfirmed}>Faltante: {missing}</Text>
+            {missing > 0 && canEdit && <TouchableOpacity style={styles.finalizarBtn} disabled={saving || !!scanning || !!refreshing}
+              onPress={() => refreshProduct(item.id)}><Text style={styles.finalizarBtnText}>{refreshing === item.id ? "Buscando lotes..." : "Buscar lotes deste produto"}</Text></TouchableOpacity>}
+            {reserved < item.qtde && <Text style={styles.itemSub}>Sem lote disponível para {item.qtde - reserved} {item.unidade ?? ""}.</Text>}
+            {(item.reservas ?? []).map(r => <View key={r.id} style={styles.itemRow}>
+              <Text style={styles.itemName}>Lote {r.lote}</Text>
+              <Text style={styles.itemSub}>Validade: {r.dataValidade ?? "—"} · Local: {r.localizacao ?? "—"}</Text>
+              <Text style={styles.itemSub}>Reservado neste lote: {r.quantity}</Text>
+              <Text style={styles.label}>Quantidade a separar (confirme bipando)</Text>
+              <TextInput accessibilityLabel={`Quantidade separada do lote ${r.lote}`} style={[styles.bipeInput, { minHeight: 44, flex: undefined }]}
+                keyboardType="number-pad" value={quantities[r.id] ?? "0"} editable={canEdit && !saving && !scanning && !refreshing}
+                onChangeText={text => setQuantities(previous => ({ ...previous, [r.id]: text }))} />
+              {canEdit && <View style={styles.bipeRow}>
+                <TextInput style={styles.bipeInput} placeholder="Bipe o lote para confirmar a quantidade reservada"
+                  placeholderTextColor="#7796b5" value={scans[r.id] ?? ""} editable={!saving && !scanning && !refreshing}
+                  onChangeText={text => setScans(previous => ({ ...previous, [r.id]: text }))}
+                  onSubmitEditing={() => scan(r.id, r.lote, r.quantity)} autoCapitalize="characters" autoCorrect={false} />
+                <TouchableOpacity style={styles.bipeBtn} disabled={saving || !!scanning || !!refreshing} onPress={() => scan(r.id, r.lote, r.quantity)}>
+                  <Ionicons name="checkmark" size={22} color="#0a0a1a" />
+                </TouchableOpacity>
+              </View>}
+              {!!r.scannedAt && <Text style={styles.bipeConfirmed}>Bipado: {r.scannedLot} por {r.scannedBy} em {new Date(r.scannedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</Text>}
+              {scanning === r.id && <ActivityIndicator color="#7ec8ff" />}
+              {!!scanErrors[r.id] && <Text style={styles.bipeError}>{scanErrors[r.id]}</Text>}
+            </View>)}
+            <Text style={styles.label}>Observação da separação / falta</Text>
+            <TextInput style={[styles.bipeInput, { minHeight: 72, flex: undefined }]} placeholder="Ex.: faltam 3 unidades de 1 kg" placeholderTextColor="#7796b5"
+              accessibilityLabel={`Observação do produto ${item.nomeProduto ?? item.produto}`} multiline maxLength={500}
+              value={notes[item.id] ?? ""} editable={canEdit && !saving && !scanning && !refreshing}
+              onChangeText={text => setNotes(previous => ({ ...previous, [item.id]: text }))} />
+          </View>;
+        })}
+        {["separado_com_pendencias", "separado", "aguardando_conferencia", "faturado"].includes(pedido.statusInterno ?? "") &&
+          <TouchableOpacity style={styles.finalizarBtn} disabled={downloading} onPress={downloadReceipt}>
+            <Text style={styles.finalizarBtnText}>{downloading ? "Abrindo cupom..." : "Baixar / imprimir cupom 80 mm"}</Text>
+          </TouchableOpacity>}
+        {isAdmin && ["separado", "separado_com_pendencias"].includes(pedido.statusInterno ?? "") &&
+          <TouchableOpacity style={[styles.finalizarBtn, styles.finalizarBtnCompleto]} disabled={saving || !!scanning || !!refreshing} onPress={confirmBilled}>
+            <Text style={styles.finalizarBtnText}>{saving ? "Registrando..." : "Marcar como faturado e liberar reservas"}</Text>
+          </TouchableOpacity>}
+        {canCancel && <View style={styles.card}>
+          <Text style={styles.label}>Cancelamento no Stockflow</Text>
+          <TextInput style={[styles.bipeInput, { flex: undefined, minHeight: 44 }]} value={cancelReason} onChangeText={setCancelReason}
+            placeholder="Motivo do cancelamento" placeholderTextColor="#7796b5" maxLength={500} editable={!saving && !scanning && !refreshing} />
+          <TouchableOpacity style={styles.finalizarBtn} disabled={saving || !!scanning || !!refreshing} onPress={confirmCancel}>
+            <Text style={styles.finalizarBtnText}>Cancelar pedido e liberar reservas</Text>
           </TouchableOpacity>
-        </ScrollView>
-      </SafeAreaView>
-    </LinearGradient>
-  );
+        </View>}
+        {canEdit && <>
+          <TouchableOpacity style={[styles.finalizarBtn, styles.finalizarBtnIncompleto]} disabled={saving || !!scanning || !!refreshing} onPress={() => save(false)}>
+            <Text style={styles.finalizarBtnText}>{saving ? "Salvando..." : "Salvar andamento"}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.finalizarBtn, totalMissing ? styles.finalizarBtnIncompleto : styles.finalizarBtnCompleto]}
+            disabled={saving || !!scanning || !!refreshing} onPress={() => save(true)}>
+            <Text style={styles.finalizarBtnText}>{totalMissing ? "Concluir com pendências" : "Concluir separação (OK)"}</Text>
+          </TouchableOpacity>
+        </>}
+      </ScrollView>}
+    </SafeAreaView>
+  </LinearGradient>;
 }
 
 const styles = StyleSheet.create({

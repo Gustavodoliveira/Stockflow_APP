@@ -13,7 +13,7 @@ function AuthGuard() {
     let isMounted = true;
     async function check() {
       const token = await getToken();
-      const inLogin = segments[1] === "login";
+      const inLogin = segments.some(segment => segment === "login");
 
       if (!token || isTokenExpired(token)) {
         await clearAuth();

@@ -257,9 +257,13 @@ export default function ProdutoLoteModal({
                               {item.identificacao}
                             </Text>
                             <Text style={styles.optionSub}>
-                              Loc: {item.localizacao || "-"} · Saldo:{" "}
+                              Galpão: {item.depositoDescricao || "Não informado"}
+                            </Text>
+                            <Text style={styles.optionSub}>
+                              Loc: {item.localizacao || "-"} · Saldo no iApp:{" "}
                               {item.saldo}
                             </Text>
+                            <Text style={styles.optionSub}>Reservado: {item.reservado ?? "Não informado"} · Disponível: {item.disponivel ?? "Não informado"}</Text>
                           </TouchableOpacity>
                         );
                       })

@@ -1,11 +1,15 @@
-import { setUserInOrder, sincOrder, SincOrder } from "@/services/Order";
+import { setUserInOrder, removeUserFromOrder, sincOrder, getOrders, getSeparatedOrders, orderStatusLabel, OrderPeriod, SincOrder } from "@/services/Order";
 import { getAllUsers, UserListItem } from "@/services/UserApi";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { getUser } from "@/services/auth";
+import { parseOrderPeriod } from "@/services/orderPeriod";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  TextInput,
   FlatList,
   Image,
   Modal,
@@ -21,29 +25,43 @@ import { Button } from "../../components/button";
 export default function PedidosScreen() {
   const CACHE_KEY = "@pedidos_cache";
   const router = useRouter();
+  const [separatedOnly, setSeparatedOnly] = useState(false);
   const [loading, setLoading] = useState(false);
   const [pedidos, setPedidos] = useState<SincOrder[]>([]);
 
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [message, setMessage] = useState("");
+
   useEffect(() => {
-    async function loadCache() {
-      try {
-        const cached = await AsyncStorage.getItem(CACHE_KEY);
-        if (cached) {
-          const list: SincOrder[] = JSON.parse(cached);
-          setPedidos(list);
-          initSeparadores(list);
-        }
-      } catch {}
-    }
-    async function loadUsers() {
-      try {
-        const result = await getAllUsers();
-        setUsers(result);
-      } catch {}
-    }
-    loadCache();
-    loadUsers();
+    getUser().then(async user => {
+      const admin = user?.role === "ADMIN";
+      setIsAdmin(admin);
+      if (admin) {
+        try { setUsers((await getAllUsers()).filter(u => u.enabled && u.role === "PICKER")); }
+        catch { setMessage("Não foi possível carregar os separadores."); }
+      }
+    }).catch(() => setMessage("Não foi possível carregar o usuário."));
   }, []);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setSeparatedOnly(false);
+    setStartDate("");
+    setEndDate("");
+    setMessage("");
+    setLoading(true);
+    getOrders().then(async list => {
+      if (!active) return;
+      setPedidos(list);
+      initSeparadores(list);
+      await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(list));
+    }).catch(() => {
+      if (active) setMessage("Não foi possível carregar os pedidos. Tente atualizar novamente.");
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []));
   const [separadores, setSeparadores] = useState<Record<string, string>>({});
   const [users, setUsers] = useState<UserListItem[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -64,28 +82,66 @@ export default function PedidosScreen() {
     setSeparadores(map);
   }
 
-  async function handleSync() {
+  function period(): OrderPeriod {
+    return parseOrderPeriod(startDate, endDate);
+  }
+
+  async function updateList(filter: OrderPeriod, check = separatedOnly) {
+    const result = check ? await getSeparatedOrders() : await getOrders(filter);
+    setPedidos(result);
+    initSeparadores(result);
+    await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(result));
+  }
+
+  async function handleSearch(clear = false) {
+    if (loading) return;
+    let filter: OrderPeriod;
+    try { filter = clear ? {} : period(); }
+    catch (e) { Alert.alert("Período inválido", (e as Error).message); return; }
+    if (clear) { setStartDate(""); setEndDate(""); }
     setLoading(true);
+    setMessage("");
+    setSeparatedOnly(false);
+    try { await updateList(filter, false); }
+    catch { setMessage("Não foi possível consultar os pedidos salvos."); }
+    finally { setLoading(false); }
+  }
+
+  async function handleSeparated() {
+    if (loading) return;
+    setLoading(true); setMessage("");
+    try { await updateList({}, true); setSeparatedOnly(true); setStartDate(""); setEndDate(""); }
+    catch { setMessage("Não foi possível carregar a lista de pedidos separados."); }
+    finally { setLoading(false); }
+  }
+
+  async function handleSync() {
+    if (!isAdmin || loading) return;
+    let filter: OrderPeriod;
+    try { filter = period(); }
+    catch (e) { Alert.alert("Período inválido", (e as Error).message); return; }
+    setLoading(true);
+    setMessage("");
     try {
-      const result = await sincOrder();
-      setPedidos(result);
-      initSeparadores(result);
-      await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(result));
-    } catch (e) {
-      console.log("Erro ao sincronizar pedidos:", e);
+      const result = await sincOrder(filter);
+      setMessage(`Sincronizados: ${result.created} novos e ${result.updated} atualizados.`);
+      await updateList(filter);
+    } catch (e: any) {
+      setMessage(e?.response?.data?.message ?? "Não foi possível concluir a sincronização. Atualize a lista antes de tentar novamente.");
     } finally {
       setLoading(false);
     }
   }
 
   async function openUserSelect(pedidoId: string) {
+    if (!isAdmin || loading) return;
     setPedidoIdToSetUser(pedidoId);
     setModalVisible(true);
     if (users.length === 0) {
       setLoadingUsers(true);
       try {
         const result = await getAllUsers();
-        setUsers(result);
+        setUsers(result.filter(u => u.enabled && u.role === "PICKER"));
       } catch {}
       setLoadingUsers(false);
     }
@@ -99,15 +155,17 @@ export default function PedidosScreen() {
   }
 
   async function handleConfirmSave() {
-    if (tempSelectedUser && pedidoIdToSetUser) {
+    if (loading) return;
+    if (isAdmin && tempSelectedUser && pedidoIdToSetUser) {
       console.log(
         "Salvando separador — orderId:",
         pedidoIdToSetUser,
         "| userId:",
         tempSelectedUser.id,
       );
+      setLoading(true);
       try {
-        await setUserInOrder(pedidoIdToSetUser, tempSelectedUser.id);
+        const assigned = await setUserInOrder(pedidoIdToSetUser, tempSelectedUser.id);
         setSeparadores((prev) => ({
           ...prev,
           [pedidoIdToSetUser]: tempSelectedUser.id,
@@ -115,21 +173,34 @@ export default function PedidosScreen() {
         // Atualiza pedidos em memória e cache para persistir o separador
         const updatedPedidos = pedidos.map((p) =>
           p.id === pedidoIdToSetUser
-            ? { ...p, userId: tempSelectedUser.id }
+            ? { ...p, ...assigned }
             : p,
         );
         setPedidos(updatedPedidos);
         await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(updatedPedidos));
         console.log("Separador salvo com sucesso.");
-      } catch (e) {
-        console.log("Erro ao salvar separador:", e);
-      }
+      } catch (e: any) {
+        Alert.alert("Não foi possível reservar", e?.response?.data?.message ?? "Verifique o saldo e tente novamente.");
+      } finally { setLoading(false); }
     }
     setTempSelectedUser(null);
     setConfirmModalVisible(false);
   }
 
+  function handleUnassign(orderId: string) {
+    Alert.alert("Retirar separador?", "As quantidades reservadas serão liberadas para outros pedidos.", [
+      { text: "Voltar", style: "cancel" },
+      { text: "Retirar e liberar", style: "destructive", onPress: async () => {
+        setLoading(true);
+        try { await removeUserFromOrder(orderId); await updateList(period()); }
+        catch { Alert.alert("Erro", "Não foi possível liberar a reserva."); }
+        finally { setLoading(false); }
+      } },
+    ]);
+  }
+
   function handleConfirmDelete() {
+    if (loading) return;
     setTempSelectedUser(null);
     setConfirmModalVisible(false);
   }
@@ -156,12 +227,25 @@ export default function PedidosScreen() {
           />
         </View>
         <View style={styles.content}>
-          <Text style={styles.title}>Bem Vindo aos Pedidos</Text>
-          <Button
-            title="Sincronizar Pedidos"
-            onPress={handleSync}
-            loading={loading}
-          />
+          <Text style={styles.title}>{separatedOnly ? "Pedidos separados" : "Pedidos"}</Text>
+          <Button title="Ver pedidos separados" onPress={handleSeparated} disabled={loading} />
+          <Text style={styles.cardSub}>Sincronização automática a cada 30 minutos.</Text>
+          <Text style={styles.cardSub}>Período de criação do pedido (opcional)</Text>
+          <View style={{ flexDirection: "row", gap: 8, marginVertical: 10 }}>
+            <TextInput accessibilityLabel="Data inicial" placeholder="De: DD/MM/AAAA"
+              placeholderTextColor="#8bb4da" value={startDate} onChangeText={setStartDate}
+              editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
+            <TextInput accessibilityLabel="Data final" placeholder="Até: DD/MM/AAAA"
+              placeholderTextColor="#8bb4da" value={endDate} onChangeText={setEndDate}
+              editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
+          </View>
+          <Button title="Pesquisar pedidos salvos" onPress={() => handleSearch()} disabled={loading} />
+          <Button title="Limpar período e atualizar lista" onPress={() => handleSearch(true)} disabled={loading} />
+          {isAdmin && <Button
+            title={startDate || endDate ? "Sincronizar período com iApp" : "Sincronizar todos com iApp"}
+            onPress={handleSync} loading={loading} disabled={loading}
+          />}
+          {!!message && <Text accessibilityLiveRegion="polite" style={styles.cardSub}>{message}</Text>}
           {loading && (
             <ActivityIndicator color="#7ec8ff" style={{ marginTop: 24 }} />
           )}
@@ -184,12 +268,16 @@ export default function PedidosScreen() {
                   <Text style={styles.cardSub}>
                     Status: {item.status || "-"}
                   </Text>
+                  <Text style={styles.cardSub}>{orderStatusLabel(item.statusInterno)}</Text>
+                  {item.itens.some(product => product.missingQuantity > 0) &&
+                    <Text style={styles.cardSub}>Há itens faltantes — abra para ver as quantidades.</Text>}
                 </TouchableOpacity>
-                <TouchableOpacity
+                {isAdmin && <TouchableOpacity
                   style={[
                     styles.userIdButton,
                     separadores[item.id] ? styles.userIdSelected : null,
                   ]}
+                  disabled={["cancelado", "faturado"].includes(item.statusInterno ?? "") || loading}
                   onPress={() => openUserSelect(item.id)}
                 >
                   <Text
@@ -202,12 +290,16 @@ export default function PedidosScreen() {
                       ? `Separador: ${getUserNameById(separadores[item.id])}`
                       : "Selecionar Separador"}
                   </Text>
-                </TouchableOpacity>
+                </TouchableOpacity>}
+                {isAdmin && !!item.userId && !["cancelado", "faturado"].includes(item.statusInterno ?? "") && <TouchableOpacity disabled={loading} onPress={() => handleUnassign(item.id)}>
+                  <Text style={styles.cardSub}>Retirar separador e liberar reserva</Text>
+                </TouchableOpacity>}
+                {!isAdmin && <Text style={styles.cardSub}>{item.userId ? "Separador atribuído" : "Aguardando atribuição"}</Text>}
               </View>
             )}
             ListEmptyComponent={
               !loading && pedidos.length === 0 ? (
-                <Text style={styles.empty}>Nenhum pedido sincronizado.</Text>
+                <Text style={styles.empty}>{separatedOnly ? "Nenhum pedido separado." : "Nenhum pedido sincronizado."}</Text>
               ) : null
             }
           />
@@ -286,9 +378,9 @@ export default function PedidosScreen() {
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.btnSave}
-                    onPress={handleConfirmSave}
+                    onPress={handleConfirmSave} disabled={loading}
                   >
-                    <Text style={styles.btnSaveText}>Salvar</Text>
+                    <Text style={styles.btnSaveText}>{loading ? "Reservando..." : "Salvar e reservar"}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
