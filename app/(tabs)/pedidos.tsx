@@ -1,3 +1,4 @@
+import { Alert } from "@/services/feedback";
 import { setUserInOrder, removeUserFromOrder, sincOrder, getOrders, getSeparatedOrders, orderStatusLabel, OrderPeriod, SincOrder } from "@/services/Order";
 import { getAllUsers, UserListItem } from "@/services/UserApi";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -8,7 +9,6 @@ import { parseOrderPeriod } from "@/services/orderPeriod";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   TextInput,
   FlatList,
   Image,

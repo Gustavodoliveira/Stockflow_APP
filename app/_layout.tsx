@@ -1,3 +1,6 @@
+import PwaRuntime from "@/components/PwaRuntime";
+import FeedbackHost from "@/components/FeedbackHost";
+import { AUTH_STORAGE_KEY } from "@/services/authStorage";
 import { clearAuth, getToken, isTokenExpired } from "@/services/auth";
 import { Slot, useRouter, useSegments } from "expo-router";
 import { useEffect, useState } from "react";
@@ -27,7 +30,10 @@ function AuthGuard() {
       if (isMounted) setChecked(true);
     }
     check();
+    const changed = (event: StorageEvent) => { if(event.key === AUTH_STORAGE_KEY || event.key === null) void check(); };
+    if(typeof window !== "undefined") window.addEventListener("storage", changed);
     return () => {
+      if(typeof window !== "undefined") window.removeEventListener("storage", changed);
       isMounted = false;
     };
   }, [segments]);
@@ -40,7 +46,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <View style={styles.root}>
+        <PwaRuntime />
         <AuthGuard />
+        <FeedbackHost />
       </View>
     </SafeAreaProvider>
   );

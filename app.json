@@ -22,8 +22,13 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "output": "single",
+      "favicon": "./public/icons/icon-192.png",
+      "name": "Stockflow",
+      "shortName": "Stockflow",
+      "description": "Gestão de estoque, pedidos e produção.",
+      "themeColor": "#0a0a1a",
+      "backgroundColor": "#0a0a1a"
     },
     "plugins": [
       "expo-router",

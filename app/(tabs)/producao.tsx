@@ -8,7 +8,7 @@ import {
   updateOrderStatus,
 } from "@/services/OrderProduction";
 import { Ionicons } from "@expo/vector-icons";
-import DateTimePicker from "@react-native-community/datetimepicker";
+import ProductionDatePicker from "@/components/ProductionDatePicker";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
@@ -179,15 +179,7 @@ export default function ProducaoScreen() {
           </TouchableOpacity>
         </View>
         {showPicker && (
-          <DateTimePicker
-            value={date}
-            mode="date"
-            display={Platform.OS === "ios" ? "spinner" : "default"}
-            onChange={(_, selected) => {
-              setShowPicker(Platform.OS === "ios");
-              if (selected) setDate(selected);
-            }}
-          />
+          <ProductionDatePicker value={date} onChange={setDate} onClose={() => setShowPicker(false)} />
         )}
         <ScrollView
           style={styles.content}

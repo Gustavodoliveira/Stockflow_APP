@@ -1,10 +1,11 @@
+import { Alert } from "@/services/feedback";
 import { getRawOrder, saveOrderSeparation, refreshOrderProductLots, cancelOrder, markOrderBilled, scanOrderLot, downloadOrderReceipt, orderStatusLabel, SincOrder, SeparationRequest } from "@/services/Order";
 import { getUser } from "@/services/auth";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 export default function SeparacaoScreen() {

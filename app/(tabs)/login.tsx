@@ -1,3 +1,4 @@
+import { Alert } from "@/services/feedback";
 import Input from "@/components/input";
 import { saveAuth } from "@/services/auth";
 import { login } from "@/services/UserApi";
@@ -6,7 +7,6 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
-  Alert,
   Image,
   StyleSheet,
   Text,

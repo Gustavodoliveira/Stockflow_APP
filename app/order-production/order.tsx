@@ -1,3 +1,4 @@
+import { Alert } from "@/services/feedback";
 import Button from "@/components/button";
 import ProdutoLoteModal from "@/components/ProdutoLoteModal";
 import {getUser} from "@/services/auth";
@@ -9,7 +10,7 @@ import {
 import {Lote,Produto} from "@/services/StockApi";
 import {useLocalSearchParams,useRouter} from "expo-router";
 import {useEffect,useState} from "react";
-import {Alert,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from "react-native";
+import {ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from "react-native";
 import {SafeAreaView} from "react-native-safe-area-context";
 
 type EditedItem = ProductionItemPayload & { id?:string };
