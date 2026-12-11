@@ -1,6 +1,8 @@
+import { canSupervise } from "@/services/operationalRoles";
 import { Alert } from "@/services/feedback";
 import { getRawOrder, saveOrderSeparation, refreshOrderProductLots, cancelOrder, markOrderBilled, scanOrderLot, downloadOrderReceipt, orderStatusLabel, SincOrder, SeparationRequest } from "@/services/Order";
 import { getUser } from "@/services/auth";
+import { canOpenOrderConference } from "@/services/orderConference";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -13,6 +15,7 @@ export default function SeparacaoScreen() {
   const router = useRouter();
   const [pedido, setPedido] = useState<SincOrder | null>(null);
   const [refreshing, setRefreshing] = useState<string | null>(null);
+  const [actor, setActor] = useState<Awaited<ReturnType<typeof getUser>>>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [canCancel, setCanCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
@@ -45,9 +48,10 @@ export default function SeparacaoScreen() {
         const [order, user] = await Promise.all([getRawOrder(id), getUser()]);
         if (!active) return;
         hydrate(order);
-        setIsAdmin(user?.role === "ADMIN");
-        setCanEdit(!["cancelado", "faturado"].includes(order.statusInterno ?? "") && !!order.userId && !!user && (user.role === "ADMIN" || user.id === order.userId));
-        setCanCancel(!["cancelado", "faturado"].includes(order.statusInterno ?? "") && !!user && (user.role === "ADMIN" || user.id === order.userId));
+        setActor(user);
+        setIsAdmin(canSupervise(user?.role));
+        setCanEdit(!["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(order.statusInterno ?? "") && !!order.userId && !!user && (canSupervise(user.role) || user.id === order.userId));
+        setCanCancel(!["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(order.statusInterno ?? "") && !!user && (canSupervise(user.role) || user.id === order.userId));
       } catch { if (active) setError("Não foi possível carregar o pedido. Volte e tente novamente."); }
       finally { if (active) setLoading(false); }
     })();
@@ -112,10 +116,10 @@ export default function SeparacaoScreen() {
       const saved = await saveOrderSeparation(pedido.id, request);
       hydrate(saved);
       Alert.alert("Salvo", submitForCheck
-        ? `${orderStatusLabel(saved.statusInterno)}. OK. Separação registrada. A conferência e a baixa de estoque ficam no iApp.`
+        ? `${orderStatusLabel(saved.statusInterno)}. OK. Separação registrada. ${saved.orderSource === "OMIE" ? "Abra a conferência em Pedidos." : "A conferência e a baixa de estoque ficam no iApp."}`
         : "Andamento da separação salvo.",
         submitForCheck ? [{ text: "Abrir cupom 80 mm", onPress: () => { void downloadReceipt(); } },
-          { text: "Voltar aos pedidos", onPress: () => router.replace("/(tabs)/pedidos") }] : undefined);
+          { text: "Voltar aos pedidos", onPress: () => router.replace("/pedidos") }] : undefined);
     } catch (e: any) { Alert.alert("Não foi possível salvar", e?.response?.data?.message ?? "Verifique a conexão e tente novamente."); }
     finally { setSaving(false); }
   }
@@ -171,11 +175,15 @@ export default function SeparacaoScreen() {
   return <LinearGradient colors={["#0a0a1a", "#0d0d3b", "#1a0a4a", "#1a3a8a"]} style={styles.gradient}>
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.replace("/(tabs)/pedidos")}><Ionicons name="arrow-back" size={24} color="#7ec8ff" /></TouchableOpacity>
+        <TouchableOpacity onPress={() => router.replace("/pedidos")}><Ionicons name="arrow-back" size={24} color="#7ec8ff" /></TouchableOpacity>
         <Text style={styles.headerTitle}>Separação do pedido</Text>
       </View>
       {loading ? <ActivityIndicator color="#7ec8ff" /> : !pedido ? <Text style={styles.value}>{error}</Text> :
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {canOpenOrderConference(pedido, actor) && <TouchableOpacity accessibilityRole="button" style={styles.finalizarBtn}
+          onPress={() => router.push({ pathname: "/conferencia/[id]", params: { id: pedido.id } })}>
+          <Text style={styles.finalizarBtnText}>Abrir conferência</Text>
+        </TouchableOpacity>}
         <View style={styles.card}>
           <Text style={styles.value}>Pedido {pedido.numeroPedido}</Text>
           <Text style={styles.label}>{pedido.nomeCliente ?? "Cliente não informado"}</Text>
@@ -183,7 +191,7 @@ export default function SeparacaoScreen() {
           <Text style={styles.itemSub}>{pedido.statusInterno === "faturado" ? "Faturamento confirmado. Reservas internas liberadas; histórico preservado." : pedido.statusInterno === "cancelado" ? "Pedido cancelado. Reservas liberadas." : totalMissing > 0 ? "Há itens faltantes. Busque lotes novamente por produto ou conclua com pendências." : "Todos os itens separados. Conclua para registrar o OK e gerar o cupom."}</Text>
           {pedido.billedAt && <Text style={styles.bipeConfirmed}>Faturamento confirmado por {pedido.billedByName} em {new Date(pedido.billedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</Text>}
           {pedido.statusInterno === "cancelado" && <Text style={styles.bipeError}>Cancelado por {pedido.cancelledByName}{pedido.cancelledAt ? ` em ${new Date(pedido.cancelledAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}: {pedido.cancellationReason}</Text>}
-          {!canEdit && !["cancelado", "faturado"].includes(pedido.statusInterno ?? "") && <Text style={styles.bipeError}>{pedido.userId ? "Somente o separador atribuído ou o administrador pode editar." : "Aguardando atribuição de separador."}</Text>}
+          {!canEdit && !["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(pedido.statusInterno ?? "") && <Text style={styles.bipeError}>{pedido.userId ? "Somente o separador atribuído ou o administrador pode editar." : "Aguardando atribuição de separador."}</Text>}
         </View>
         {pedido.itens.map(item => {
           const reserved = (item.reservas ?? []).reduce((sum, r) => sum + r.quantity, 0);
@@ -224,11 +232,11 @@ export default function SeparacaoScreen() {
               onChangeText={text => setNotes(previous => ({ ...previous, [item.id]: text }))} />
           </View>;
         })}
-        {["separado_com_pendencias", "separado", "aguardando_conferencia", "faturado"].includes(pedido.statusInterno ?? "") &&
+        {["separado_com_pendencias", "separado", "aguardando_conferencia", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(pedido.statusInterno ?? "") &&
           <TouchableOpacity style={styles.finalizarBtn} disabled={downloading} onPress={downloadReceipt}>
             <Text style={styles.finalizarBtnText}>{downloading ? "Abrindo cupom..." : "Baixar / imprimir cupom 80 mm"}</Text>
           </TouchableOpacity>}
-        {isAdmin && ["separado", "separado_com_pendencias"].includes(pedido.statusInterno ?? "") &&
+        {pedido.orderSource !== "OMIE" && isAdmin && ["separado", "separado_com_pendencias"].includes(pedido.statusInterno ?? "") &&
           <TouchableOpacity style={[styles.finalizarBtn, styles.finalizarBtnCompleto]} disabled={saving || !!scanning || !!refreshing} onPress={confirmBilled}>
             <Text style={styles.finalizarBtnText}>{saving ? "Registrando..." : "Marcar como faturado e liberar reservas"}</Text>
           </TouchableOpacity>}
@@ -260,27 +268,27 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     gap: 12,
   },
   backBtn: {
     padding: 4,
   },
   headerTitle: {
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: "bold",
     color: "#a8d8ff",
   },
   content: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 10,
     paddingBottom: 32,
     gap: 16,
   },
   card: {
     backgroundColor: "rgba(255,255,255,0.07)",
     borderRadius: 12,
-    padding: 16,
+    padding: 10,
     borderWidth: 1,
     borderColor: "#1a3a8a",
     gap: 4,
@@ -293,12 +301,12 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   value: {
-    fontSize: 16,
+    fontSize: 13,
     color: "#e0f0ff",
     fontWeight: "500",
   },
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: "bold",
     color: "#a8d8ff",
     marginBottom: 12,
@@ -310,19 +318,19 @@ const styles = StyleSheet.create({
   },
   separadorName: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 13,
     color: "#e0f0ff",
     fontWeight: "600",
   },
   changeBtn: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: "#1a3a8a",
   },
   changeBtnText: {
     color: "#7ec8ff",
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: "bold",
   },
   selectBtn: {
@@ -332,12 +340,12 @@ const styles = StyleSheet.create({
     gap: 8,
     backgroundColor: "#7ec8ff",
     borderRadius: 10,
-    paddingVertical: 12,
+    paddingVertical: 8,
   },
   selectBtnText: {
     color: "#0a0a1a",
     fontWeight: "bold",
-    fontSize: 16,
+    fontSize: 13,
   },
   itemRow: {
     paddingVertical: 8,
@@ -364,7 +372,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   itemName: {
-    fontSize: 15,
+    fontSize: 14,
     color: "#e0f0ff",
     fontWeight: "600",
     flex: 1,
@@ -382,9 +390,9 @@ const styles = StyleSheet.create({
     borderColor: "#1a3a8a",
     borderRadius: 10,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 6,
     color: "#e0f0ff",
-    fontSize: 15,
+    fontSize: 14,
   },
   bipeBtn: {
     backgroundColor: "#7ec8ff",
@@ -413,7 +421,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 10,
     borderRadius: 14,
-    paddingVertical: 16,
+    paddingVertical: 10,
     marginTop: 8,
   },
   finalizarBtnCompleto: {
@@ -430,7 +438,7 @@ const styles = StyleSheet.create({
   finalizarBtnText: {
     color: "#0a0a1a",
     fontWeight: "bold",
-    fontSize: 17,
+    fontSize: 14,
   },
   finalizarBtnTextDisabled: {
     color: "#557aa0",
@@ -438,7 +446,7 @@ const styles = StyleSheet.create({
   statusTag: {
     alignSelf: "flex-start",
     marginTop: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 20,
     borderWidth: 1,
@@ -487,21 +495,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 17,
     fontWeight: "bold",
     color: "#a8d8ff",
     marginBottom: 16,
   },
   userOption: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: "#1a3a8a",
     marginBottom: 8,
     alignItems: "center",
   },
   userOptionSelected: { backgroundColor: "#7ec8ff" },
-  userOptionText: { color: "#e0f0ff", fontSize: 16 },
+  userOptionText: { color: "#e0f0ff", fontSize: 13 },
   userOptionTextSelected: { color: "#0a0a1a", fontWeight: "bold" },
   closeModalButton: {
     marginTop: 16,
@@ -510,15 +518,15 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: "#a8d8ff",
   },
-  closeModalText: { color: "#0a0a1a", fontWeight: "bold", fontSize: 16 },
+  closeModalText: { color: "#0a0a1a", fontWeight: "bold", fontSize: 13 },
   confirmText: {
-    fontSize: 18,
+    fontSize: 15,
     fontWeight: "bold",
     color: "#7ec8ff",
     marginBottom: 6,
   },
   confirmSub: {
-    fontSize: 14,
+    fontSize: 13,
     color: "#e0f0ff",
     textAlign: "center",
     marginBottom: 20,
@@ -526,20 +534,20 @@ const styles = StyleSheet.create({
   confirmButtons: { flexDirection: "row", gap: 12 },
   btnSave: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: "#7ec8ff",
     alignItems: "center",
   },
-  btnSaveText: { color: "#0a0a1a", fontWeight: "bold", fontSize: 16 },
+  btnSaveText: { color: "#0a0a1a", fontWeight: "bold", fontSize: 13 },
   btnDelete: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: "#3a1a2a",
     alignItems: "center",
     borderWidth: 1,
     borderColor: "#ff6b6b",
   },
-  btnDeleteText: { color: "#ff6b6b", fontWeight: "bold", fontSize: 16 },
+  btnDeleteText: { color: "#ff6b6b", fontWeight: "bold", fontSize: 13 },
 });

@@ -1,17 +1,19 @@
 import { Alert } from "@/services/feedback";
-import { setUserInOrder, removeUserFromOrder, sincOrder, getOrders, getSeparatedOrders, orderStatusLabel, OrderPeriod, SincOrder } from "@/services/Order";
-import { getAllUsers, UserListItem } from "@/services/UserApi";
+import { setUserInOrder, removeUserFromOrder, sincOrder, importOmieOrders, getOrders, getSeparatedOrders, orderStatusLabel, OrderPeriod, SincOrder } from "@/services/Order";
+import { getOrderAssignees, type OrderAssignee } from "@/services/Order";
+import { canSupervise } from "@/services/operationalRoles";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
 import { getUser } from "@/services/auth";
-import { parseOrderPeriod } from "@/services/orderPeriod";
+import { canOpenOrderConference } from "@/services/orderConference";
+import { omieOrderPeriod, parseOrderPeriod } from "@/services/orderPeriod";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   TextInput,
   FlatList,
-  Image,
+
   Modal,
   ScrollView,
   StyleSheet,
@@ -20,7 +22,9 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Button } from "../../components/button";
+import { Button } from "../../../components/button";
+
+const frozen = ["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"];
 
 export default function PedidosScreen() {
   const CACHE_KEY = "@pedidos_cache";
@@ -29,6 +33,7 @@ export default function PedidosScreen() {
   const [loading, setLoading] = useState(false);
   const [pedidos, setPedidos] = useState<SincOrder[]>([]);
 
+  const [actor, setActor] = useState<Awaited<ReturnType<typeof getUser>>>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -36,10 +41,11 @@ export default function PedidosScreen() {
 
   useEffect(() => {
     getUser().then(async user => {
-      const admin = user?.role === "ADMIN";
+      const admin = canSupervise(user?.role);
       setIsAdmin(admin);
+      setActor(user);
       if (admin) {
-        try { setUsers((await getAllUsers()).filter(u => u.enabled && u.role === "PICKER")); }
+        try { setUsers((await getOrderAssignees()).filter(u => u.role === "PICKER")); }
         catch { setMessage("Não foi possível carregar os separadores."); }
       }
     }).catch(() => setMessage("Não foi possível carregar o usuário."));
@@ -63,14 +69,14 @@ export default function PedidosScreen() {
     return () => { active = false; };
   }, []));
   const [separadores, setSeparadores] = useState<Record<string, string>>({});
-  const [users, setUsers] = useState<UserListItem[]>([]);
+  const [users, setUsers] = useState<OrderAssignee[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [pedidoIdToSetUser, setPedidoIdToSetUser] = useState<string | null>(
     null,
   );
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
-  const [tempSelectedUser, setTempSelectedUser] = useState<UserListItem | null>(
+  const [tempSelectedUser, setTempSelectedUser] = useState<OrderAssignee | null>(
     null,
   );
 
@@ -133,6 +139,22 @@ export default function PedidosScreen() {
     }
   }
 
+  async function handleOmieImport() {
+    if (!isAdmin || loading) return;
+    let filter: Required<OrderPeriod>;
+    try { filter = omieOrderPeriod(startDate, endDate); }
+    catch (e) { Alert.alert("Período inválido", (e as Error).message); return; }
+    setLoading(true); setMessage(""); setSeparatedOnly(false);
+    try {
+      const result = await importOmieOrders(filter);
+      const pending = Object.keys(result.pendencias ?? {}).length;
+      setMessage(`Omie: ${result.novos} novos e ${result.atualizados} atualizados.${pending ? ` ${pending} com pendências de cadastro.` : ""}`);
+      await updateList(filter, false);
+    } catch (e: any) {
+      setMessage(e?.response?.data?.message ?? "Não foi possível importar do Omie. Confira a configuração da integração.");
+    } finally { setLoading(false); }
+  }
+
   async function openUserSelect(pedidoId: string) {
     if (!isAdmin || loading) return;
     setPedidoIdToSetUser(pedidoId);
@@ -140,8 +162,8 @@ export default function PedidosScreen() {
     if (users.length === 0) {
       setLoadingUsers(true);
       try {
-        const result = await getAllUsers();
-        setUsers(result.filter(u => u.enabled && u.role === "PICKER"));
+        const result = await getOrderAssignees();
+        setUsers(result.filter(u => u.role === "PICKER"));
       } catch {}
       setLoadingUsers(false);
     }
@@ -219,25 +241,21 @@ export default function PedidosScreen() {
       style={styles.gradient}
     >
       <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
-        <View style={styles.header}>
-          <Image
-            source={require("../../assets/images/Logo futurista ASTRALIS com estrela.png")}
-            style={styles.logo}
-            resizeMode="contain"
-          />
-        </View>
-        <View style={styles.content}>
+        <FlatList
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.listContent}
+            ListHeaderComponent={<View style={styles.controls}>
           <Text style={styles.title}>{separatedOnly ? "Pedidos separados" : "Pedidos"}</Text>
           <Button title="Ver pedidos separados" onPress={handleSeparated} disabled={loading} />
-          <Text style={styles.cardSub}>Sincronização automática a cada 30 minutos.</Text>
+          <Text style={styles.cardSub}>Origem dos pedidos: iApp ou Omie, conforme configuração do backend.</Text>
           <Text style={styles.cardSub}>Período de criação do pedido (opcional)</Text>
-          <View style={{ flexDirection: "row", gap: 8, marginVertical: 10 }}>
+          <View style={styles.dateFields}>
             <TextInput accessibilityLabel="Data inicial" placeholder="De: DD/MM/AAAA"
               placeholderTextColor="#8bb4da" value={startDate} onChangeText={setStartDate}
-              editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
+              editable={!loading} maxLength={10} style={styles.dateInput} />
             <TextInput accessibilityLabel="Data final" placeholder="Até: DD/MM/AAAA"
               placeholderTextColor="#8bb4da" value={endDate} onChangeText={setEndDate}
-              editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
+              editable={!loading} maxLength={10} style={styles.dateInput} />
           </View>
           <Button title="Pesquisar pedidos salvos" onPress={() => handleSearch()} disabled={loading} />
           <Button title="Limpar período e atualizar lista" onPress={() => handleSearch(true)} disabled={loading} />
@@ -245,11 +263,12 @@ export default function PedidosScreen() {
             title={startDate || endDate ? "Sincronizar período com iApp" : "Sincronizar todos com iApp"}
             onPress={handleSync} loading={loading} disabled={loading}
           />}
+          {isAdmin && <Button title="Importar do Omie • fase 2" onPress={handleOmieImport} disabled={loading} />}
           {!!message && <Text accessibilityLiveRegion="polite" style={styles.cardSub}>{message}</Text>}
           {loading && (
-            <ActivityIndicator color="#7ec8ff" style={{ marginTop: 24 }} />
+            <ActivityIndicator color="#7ec8ff" style={{ marginTop: 14 }} />
           )}
-          <FlatList
+            </View>}
             data={pedidos}
             keyExtractor={(item) => String(item.id)}
             style={styles.list}
@@ -272,12 +291,16 @@ export default function PedidosScreen() {
                   {item.itens.some(product => product.missingQuantity > 0) &&
                     <Text style={styles.cardSub}>Há itens faltantes — abra para ver as quantidades.</Text>}
                 </TouchableOpacity>
+                {canOpenOrderConference(item, actor) && <TouchableOpacity accessibilityRole="button" style={styles.userIdButton}
+                  onPress={() => router.push({ pathname: "/conferencia/[id]", params: { id: item.id } })}>
+                  <Text style={styles.userIdText}>Abrir conferência</Text>
+                </TouchableOpacity>}
                 {isAdmin && <TouchableOpacity
                   style={[
                     styles.userIdButton,
                     separadores[item.id] ? styles.userIdSelected : null,
                   ]}
-                  disabled={["cancelado", "faturado"].includes(item.statusInterno ?? "") || loading}
+                  disabled={frozen.includes(item.statusInterno ?? "") || loading}
                   onPress={() => openUserSelect(item.id)}
                 >
                   <Text
@@ -291,7 +314,7 @@ export default function PedidosScreen() {
                       : "Selecionar Separador"}
                   </Text>
                 </TouchableOpacity>}
-                {isAdmin && !!item.userId && !["cancelado", "faturado"].includes(item.statusInterno ?? "") && <TouchableOpacity disabled={loading} onPress={() => handleUnassign(item.id)}>
+                {isAdmin && !!item.userId && !frozen.includes(item.statusInterno ?? "") && <TouchableOpacity disabled={loading} onPress={() => handleUnassign(item.id)}>
                   <Text style={styles.cardSub}>Retirar separador e liberar reserva</Text>
                 </TouchableOpacity>}
                 {!isAdmin && <Text style={styles.cardSub}>{item.userId ? "Separador atribuído" : "Aguardando atribuição"}</Text>}
@@ -315,7 +338,7 @@ export default function PedidosScreen() {
                 {loadingUsers ? (
                   <ActivityIndicator
                     color="#7ec8ff"
-                    style={{ marginTop: 24 }}
+                    style={{ marginTop: 14 }}
                   />
                 ) : (
                   <ScrollView style={{ maxHeight: 300 }}>
@@ -386,7 +409,6 @@ export default function PedidosScreen() {
               </View>
             </View>
           </Modal>
-        </View>
       </SafeAreaView>
     </LinearGradient>
   );
@@ -403,18 +425,19 @@ const styles = StyleSheet.create({
     backgroundColor: "#101a2a",
     borderRadius: 16,
     padding: 24,
-    width: 320,
+    width: "92%",
+    maxWidth: 360,
     alignItems: "center",
   },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 17,
     fontWeight: "bold",
     color: "#a8d8ff",
     marginBottom: 16,
   },
   userOption: {
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: "#1a3a8a",
     marginBottom: 8,
@@ -425,7 +448,7 @@ const styles = StyleSheet.create({
   },
   userOptionText: {
     color: "#e0f0ff",
-    fontSize: 16,
+    fontSize: 13,
   },
   userOptionTextSelected: {
     color: "#0a0a1a",
@@ -441,46 +464,41 @@ const styles = StyleSheet.create({
   closeModalText: {
     color: "#0a0a1a",
     fontWeight: "bold",
-    fontSize: 16,
+    fontSize: 13,
   },
   gradient: { flex: 1 },
   container: { flex: 1 },
-  header: { paddingHorizontal: 16, paddingTop: 12, alignItems: "flex-start" },
-  logo: { width: 80, height: 80 },
-  content: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    width: "100%",
-  },
-  list: {
-    width: "100%",
-    marginTop: 16,
-    paddingHorizontal: 16,
-  },
+  controls: { gap: 6, marginBottom: 6 },
+  list: { flex: 1 },
+  listContent: { paddingHorizontal: 8, paddingTop: 6, paddingBottom: 20 },
+  dateFields: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  dateInput: { flexGrow: 1, flexBasis: 128, minWidth: 0, minHeight: 44,
+    fontSize: 14, color: "#fff", paddingHorizontal: 10, borderWidth: 1,
+    borderColor: "#467cb5", borderRadius: 8 },
   card: {
     backgroundColor: "rgba(255,255,255,0.07)",
     borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
+    padding: 10,
+    marginBottom: 7,
     borderWidth: 1,
     borderColor: "#1a3a8a",
   },
   cardTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "bold",
     color: "#a8d8ff",
     marginBottom: 4,
   },
   cardSub: {
-    fontSize: 14,
+    fontSize: 13,
     color: "#e0f0ff",
     marginBottom: 2,
   },
   userIdButton: {
     marginTop: 4,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: 10,
     borderRadius: 8,
     backgroundColor: "transparent",
     borderWidth: 1,
@@ -488,6 +506,7 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
   },
   userIdText: {
+    fontSize: 13,
     color: "#7ec8ff",
     fontWeight: "bold",
   },
@@ -499,13 +518,13 @@ const styles = StyleSheet.create({
     color: "#7ec8ff",
   },
   confirmText: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "bold",
     color: "#7ec8ff",
     marginBottom: 6,
   },
   confirmSub: {
-    fontSize: 14,
+    fontSize: 13,
     color: "#e0f0ff",
     textAlign: "center",
     marginBottom: 20,
@@ -516,7 +535,7 @@ const styles = StyleSheet.create({
   },
   btnSave: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: "#7ec8ff",
     alignItems: "center",
@@ -524,11 +543,11 @@ const styles = StyleSheet.create({
   btnSaveText: {
     color: "#0a0a1a",
     fontWeight: "bold",
-    fontSize: 16,
+    fontSize: 13,
   },
   btnDelete: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderRadius: 8,
     backgroundColor: "#3a1a2a",
     alignItems: "center",
@@ -538,19 +557,19 @@ const styles = StyleSheet.create({
   btnDeleteText: {
     color: "#ff6b6b",
     fontWeight: "bold",
-    fontSize: 16,
+    fontSize: 13,
   },
   empty: {
     color: "#a8d8ff",
     textAlign: "center",
-    marginTop: 24,
-    fontSize: 16,
+    marginTop: 14,
+    fontSize: 13,
   },
   title: {
-    fontSize: 28,
+    fontSize: 22,
     fontWeight: "bold",
     color: "#a8d8ff",
-    letterSpacing: 2,
+    letterSpacing: 0.4,
     textAlign: "center",
   },
 });

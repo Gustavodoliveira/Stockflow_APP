@@ -2,7 +2,7 @@
   "expo": {
     "name": "stockflow-app",
     "slug": "stockflow-app",
-    "version": "1.0.0",
+    "version": "1.0.9",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "stockflowapp",
@@ -19,7 +19,9 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.astralissystems.stockflow",
+      "versionCode": 10
     },
     "web": {
       "output": "single",

@@ -1,3 +1,4 @@
+import { canSupervise } from "@/services/operationalRoles";
 import { Action, displayDate, Field, InventoryScreen, inventoryError, inventoryLabels, moment, quantity, ui } from "@/components/inventory-ui";
 import { getUser } from "@/services/auth";
 import { getInventoryCount, InventoryCount, reconcileInventoryLot, registerInventoryLot } from "@/services/InventoryApi";
@@ -78,8 +79,8 @@ export default function InventoryCountDetail() {
       {uncertain && <View style={ui.card}><Text style={ui.error}>Não repita o cadastro por outra contagem. O lote pode já ter sido criado no iApp.</Text><Text style={ui.text}>Atualize a situação. Se o envio foi interrompido, um administrador deve conferir o resultado no iApp. Para envios em andamento, a conferência é liberada após cinco minutos.</Text></View>}
       {record.newLot && ["READY", "REJECTED"].includes(record.state) && canRegister && <Action title="Cadastrar lote no iApp" busy={working} onPress={() => setConfirming(true)} disabled={loading || record.countedQuantity <= 0 || record.unitCost == null} />}
       {record.newLot && record.state === "READY" && (!canRegister || record.countedQuantity <= 0 || record.unitCost == null) && <Text style={ui.hint}>{!canRegister ? "O responsável pela administração, supervisão ou produção pode confirmar o cadastro do novo lote." : "O cadastro exige quantidade positiva e custo unitário. Salve uma nova contagem com esses dados."}</Text>}
-      {uncertain && role === "ADMIN" && <Action secondary title={reconciling ? "Fechar conferência" : "Conferir envio no iApp"} disabled={working || loading} onPress={() => setReconciling(!reconciling)} />}
-      {reconciling && role === "ADMIN" && <View style={ui.card}><Text style={ui.label}>Conferência administrativa</Text><Text style={ui.text}>Confira o produto, lote e galpão no iApp e verifique se o envio já terminou antes de registrar o resultado.</Text>
+      {uncertain && canSupervise(role) && <Action secondary title={reconciling ? "Fechar conferência" : "Conferir envio no iApp"} disabled={working || loading} onPress={() => setReconciling(!reconciling)} />}
+      {reconciling && canSupervise(role) && <View style={ui.card}><Text style={ui.label}>Conferência administrativa</Text><Text style={ui.text}>Confira o produto, lote e galpão no iApp e verifique se o envio já terminou antes de registrar o resultado.</Text>
         <Action secondary title={applied ? "✓ Lote foi cadastrado" : "Lote foi cadastrado"} disabled={working} onPress={() => setApplied(true)} />
         <Action secondary title={!applied ? "✓ Confirmei que não foi cadastrado" : "Confirmei que não foi cadastrado"} disabled={working} onPress={() => setApplied(false)} />
         {applied && <Field label="ID do lote no iApp *" value={externalId} onChangeText={setExternalId} keyboardType="number-pad" editable={!working} />}

@@ -31,6 +31,7 @@ export function Button({
       <TouchableOpacity
         style={[styles.outlineButton, isDisabled && styles.disabled, style]}
         activeOpacity={0.8}
+        accessibilityRole="button"
         disabled={isDisabled}
         {...props}
       >
@@ -41,7 +42,7 @@ export function Button({
             {icon && (
               <Ionicons
                 name={icon}
-                size={18}
+                size={16}
                 color="#7ec8ff"
                 style={styles.icon}
               />
@@ -57,6 +58,7 @@ export function Button({
     <TouchableOpacity
       style={[styles.button, isDisabled && styles.disabled, style]}
       activeOpacity={0.8}
+        accessibilityRole="button"
       disabled={isDisabled}
       {...props}
     >
@@ -73,7 +75,7 @@ export function Button({
             {icon && (
               <Ionicons
                 name={icon}
-                size={18}
+                size={16}
                 color="#e0f0ff"
                 style={styles.icon}
               />
@@ -99,34 +101,40 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   gradient: {
-    height: 50,
+    minHeight: 44,
+    paddingVertical: 6,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 12,
-    paddingHorizontal: 20,
+    paddingHorizontal: 12,
   },
   text: {
     color: "#e0f0ff",
-    fontSize: 15,
+    fontSize: 14,
+    flexShrink: 1,
+    textAlign: "center",
     fontWeight: "700",
-    letterSpacing: 1.5,
+    letterSpacing: 0.2,
   },
   outlineButton: {
-    height: 50,
+    minHeight: 44,
+    paddingVertical: 6,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 12,
     borderWidth: 1.5,
     borderColor: "#1a3a8a",
-    paddingHorizontal: 20,
+    paddingHorizontal: 12,
   },
   outlineText: {
     color: "#7ec8ff",
-    fontSize: 15,
+    fontSize: 14,
+    flexShrink: 1,
+    textAlign: "center",
     fontWeight: "700",
-    letterSpacing: 1.5,
+    letterSpacing: 0.2,
   },
   icon: {
     marginRight: 8,

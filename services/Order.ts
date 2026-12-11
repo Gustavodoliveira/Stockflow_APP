@@ -5,6 +5,7 @@ import { api } from "./api";
 export interface SincOrder {
   id: string; // UUID
   externalId: number;
+  orderSource?: "IAPP" | "OMIE";
   numeroPedido: string;
   cliente: number;
   status: string;
@@ -15,9 +16,10 @@ export interface SincOrder {
   dataCriacao?: string;
   dataUltimaAtualizacao?: string;
   valorFrete?: string; // BigDecimal como string
-  valorTotal: string; // BigDecimal como string
+  valorTotal?: string; // legado
   createdAt: string; // Instant como string ISO
   updatedAt?: string; // Instant como string ISO
+  conferenceAssigneeId?: string;
   userId?: string; // UUID
   statusInterno?: string;
   localizacao?: string;
@@ -52,7 +54,7 @@ export interface ExternalOrderItem {
   externalItemId: number;
   produto: number;
   qtde: number;
-  valorUnitario: string; // BigDecimal como string
+  valorUnitario?: string; // legado
   dadosAdicionais?: string;
   obsItem?: string;
   pesoBruto?: number;
@@ -106,6 +108,7 @@ export function orderStatusLabel(status?: string): string {
   const labels: Record<string, string> = {
     aguardando_separador: "Aguardando separador", separacao: "Em separação",
     separado_com_pendencias: "Separado com pendências", aguardando_conferencia: "Separação concluída", separado: "Separação concluída", cancelado: "Cancelado no Stockflow", faturado: "Faturado",
+    conferido: "Conferido", envio_faturamento: "Envio para faturamento", pronto_faturar: "Pronto para faturar no Omie",
     completo: "Completo", incompleto: "Incompleto",
   };
   return status ? labels[status] ?? status : "Aguardando separador";
@@ -148,4 +151,42 @@ export function cancelOrder(orderId: string, reason: string): Promise<SincOrder>
 
 export function markOrderBilled(orderId: string): Promise<SincOrder> {
   return api.post(`/orders/${orderId}/faturado`).then(res => res.data as SincOrder);
+}
+
+
+export type ConferenceScan = { reservationId: string; iappProductId: number; lot: string; quantity: number };
+export type ConferenceVolumes = { quantidadeVolumes: number; localizacaoEstoque: string };
+export type ConferenceConfirmation = ConferenceVolumes & ({ scans: ConferenceScan[] } | { manualReason: string });
+export type ConferenceDispatchStep = { sequence: number; action: string; state: string; lotId?: number; quantity?: number; movementId?: number; reason?: string };
+export async function confirmOrderConference(id: string, request: ConferenceConfirmation): Promise<void> {
+  await api.post(`/orders/${id}/conferencia/confirmar`, request, { timeout: 60000 });
+}
+export function getOrderDispatch(id: string): Promise<ConferenceDispatchStep[]> {
+  return api.get(`/orders/${id}/envio-faturamento`).then(res => res.data as ConferenceDispatchStep[]);
+}
+export function dispatchOrder(id: string): Promise<{ status: string }> {
+  return api.post(`/orders/${id}/envio-faturamento`, null, { timeout: 180000 }).then(res => res.data as { status: string });
+}
+
+export interface OmieImportResult { prontos: number; novos: number; atualizados: number; ignorados: number; pendencias?: Record<string, string> }
+export function importOmieOrders(period: Required<OrderPeriod>): Promise<OmieImportResult> {
+  return api.post("/orders/sync/omie", null, { params: { ...period, preview: false }, timeout: 180000 })
+    .then(response => response.data as OmieImportResult);
+}
+
+
+export function listConferenceQueue(): Promise<SincOrder[]> {
+  return api.get<SincOrder[]>("/orders/conferencia").then(({data}) => data);
+}
+
+export function getConferenceQueueOrder(id: string): Promise<SincOrder> {
+  return api.get<SincOrder>(`/orders/${id}/conferencia`).then(({data}) => data);
+}
+
+export type OrderAssignee = { id: string; name: string; role: "PICKER" | "CONFERENT" };
+export function getOrderAssignees(): Promise<OrderAssignee[]> {
+  return api.get("/orders/responsaveis").then(r => r.data);
+}
+export function assignConference(id: string, userId: string): Promise<SincOrder> {
+  return api.patch(`/orders/${id}/conferente`, { userId }).then(r => r.data);
 }

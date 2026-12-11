@@ -166,7 +166,7 @@ export default function ProducaoScreen() {
       <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
         <View style={styles.header}>
           <Image
-            source={require("../../assets/images/Logo futurista ASTRALIS com estrela.png")}
+            source={require("../../../assets/images/Logo futurista ASTRALIS com estrela.png")}
             style={styles.logo}
             resizeMode="contain"
           />
@@ -316,18 +316,19 @@ const styles = StyleSheet.create({
   gradient: { flex: 1 },
   container: { flex: 1 },
   header: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
+    paddingHorizontal: 10,
+    paddingTop: 4,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  logo: { width: 80, height: 80 },
+  logo: { width: 36, height: 36 },
   dateContainer: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingRight: 4,
+    minHeight: 44,
+    paddingHorizontal: 8,
   },
   dateText: {
     color: "#7ec8ff",
@@ -339,27 +340,27 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     alignItems: "center",
-    paddingTop: 24,
+    paddingTop: 4,
     paddingBottom: 32,
   },
   actions: {
     width: "100%",
-    paddingHorizontal: 28,
-    gap: 14,
-    marginTop: 20,
+    paddingHorizontal: 8,
+    gap: 7,
+    marginTop: 8,
   },
   title: {
-    fontSize: 28,
+    fontSize: 22,
     fontWeight: "bold",
     color: "#a8d8ff",
-    letterSpacing: 2,
+    letterSpacing: 0.4,
     textAlign: "center",
   },
   ordensSection: {
     width: "100%",
-    paddingHorizontal: 28,
-    marginTop: 28,
-    gap: 10,
+    paddingHorizontal: 8,
+    marginTop: 10,
+    gap: 6,
   },
   sectionTitle: {
     color: "#7ec8ff",
@@ -374,8 +375,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(126,200,255,0.2)",
     borderRadius: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
     gap: 8,
   },
   ordemCardContent: {
@@ -383,7 +384,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  ordemCardLeft: { gap: 4, flex: 1 },
+  ordemCardLeft: { gap: 2, flex: 1 },
   ordemCardDate: { color: "#d9ecff", fontSize: 13, fontWeight: "600" },
   ordemCardInfo: { color: "#7ec8ff", fontSize: 12 },
   statusPill: {
@@ -393,11 +394,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 10,
+    minHeight: 44,
+    justifyContent: "center",
     paddingVertical: 5,
   },
   statusPillText: {
     color: "#d9ecff",
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
   },
   modalOverlay: {
@@ -419,13 +422,15 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     color: "#d9ecff",
-    fontSize: 16,
+    fontSize: 13,
     fontWeight: "700",
     marginBottom: 6,
   },
   modalOption: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    minHeight: 44,
+    justifyContent: "center",
+    paddingVertical: 6,
+    paddingHorizontal: 8,
     borderRadius: 10,
     backgroundColor: "rgba(126, 200, 255, 0.1)",
   },

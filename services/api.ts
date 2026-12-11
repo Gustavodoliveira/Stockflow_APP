@@ -27,7 +27,7 @@ api.interceptors.response.use(
   async (error) => {
     if (error?.response?.status === 401) {
       await clearAuth();
-      router.replace("/(tabs)/login");
+      router.replace("/login");
     }
     return Promise.reject(error);
   }

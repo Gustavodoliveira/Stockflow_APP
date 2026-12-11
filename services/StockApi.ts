@@ -14,8 +14,8 @@ export interface Produto {
   localizacao: string;
 }
 
-export function getProdutosByDescription(description: string, depositoId?: number): Promise<Produto[]> {
-  return api.get("/stock/produtos", { params: { descricao: description, depositoId }, timeout: 60000 }).then((response) => {
+export function getProdutosByDescription(description: string, depositoId?: number, signal?: AbortSignal): Promise<Produto[]> {
+  return api.get("/stock/produtos", { params: { descricao: description, depositoId }, timeout: 60000, signal }).then((response) => {
     return response.data as Produto[];
   });
 }

@@ -1,3 +1,4 @@
+import { isConferent } from "@/services/orderConference";
 import { Alert } from "@/services/feedback";
 import Input from "@/components/input";
 import { saveAuth } from "@/services/auth";
@@ -31,7 +32,7 @@ export default function LoginScreen() {
     try {
       const response = await login({ email, password });
       await saveAuth(response.token, response.user);
-      router.replace("/(tabs)");
+      router.replace(isConferent(response.user.role) ? "/fila-conferencia" : "/estoque");
     } catch (error: any) {
       const message =
         error?.response?.data?.message ?? "Erro ao realizar login.";
@@ -51,7 +52,7 @@ export default function LoginScreen() {
       <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
         <View style={styles.header}>
           <Image
-            source={require("../../assets/images/Logo futurista ASTRALIS com estrela.png")}
+            source={require("../../../assets/images/Logo futurista ASTRALIS com estrela.png")}
             style={styles.logo}
             resizeMode="contain"
           />

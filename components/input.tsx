@@ -10,7 +10,7 @@ export function Input({ icon, style, ...props }: InputProps) {
       {icon && <View style={styles.icon}>{icon}</View>}
       <TextInput
         style={[styles.input, icon ? styles.inputWithIcon : null, style]}
-        placeholderTextColor="#4a5a8a"
+        placeholderTextColor="#9ab5d7"
         {...props}
       />
     </View>
@@ -27,8 +27,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#1a3a8a",
     borderRadius: 12,
-    height: 50,
-    paddingHorizontal: 14,
+    minHeight: 44,
+    paddingHorizontal: 10,
   },
   icon: {
     marginRight: 10,
@@ -36,7 +36,9 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     color: "#e0f0ff",
-    fontSize: 15,
+    fontSize: 14,
+    minWidth: 0,
+    minHeight: 42,
   },
   inputWithIcon: {
     paddingLeft: 0,
