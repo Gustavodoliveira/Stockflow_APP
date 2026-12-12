@@ -1,6 +1,6 @@
 import { Action, displayDate, Field, inventoryError, isoDate, moment, quantity, ui } from "@/components/inventory-ui";
 import { getUser } from "@/services/auth";
-import { getOperationalReport, OperationalReport, reportDayOffset, reportToday } from "@/services/ReportsApi";
+import { getLotHistory, type LotHistory, getOperationalReport, OperationalReport, reportDayOffset, reportToday } from "@/services/ReportsApi";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -12,6 +12,7 @@ function periodDates(period: Period) {
   return { start: period === "today" ? end : period === "week" ? reportDayOffset(end, -6) : `${end.slice(0, 7)}-01`, end };
 }
 export default function ReportsScreen() {
+  const [trace, setTrace] = useState(false);
   const initial = periodDates("month");
   const [start, setStart] = useState(displayDate(initial.start)), [end, setEnd] = useState(displayDate(initial.end));
   const [report, setReport] = useState<OperationalReport | null>(null), [error, setError] = useState("");
@@ -54,8 +55,15 @@ export default function ReportsScreen() {
   }
   const days = report?.daily.filter(day => !hideEmpty || day.completedProductionOrders > 0 || day.separatedOrders > 0) ?? [];
   return <SafeAreaView style={ui.root}><ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
-    <Text style={ui.title}>Relatórios</Text><Text style={ui.text}>Produção concluída e separação de pedidos por período.</Text>
-    {allowed === false ? <Text style={ui.hint}>Relatórios disponíveis para administração e supervisão.</Text> : <>
+    <Text style={ui.title}>Relatórios</Text>
+    {allowed && <View style={styles.presets}>
+      {["Operações", "Rastreabilidade"].map((label, index) => <TouchableOpacity key={label}
+        accessibilityRole="tab" accessibilityState={{selected: trace === !!index}}
+        onPress={() => setTrace(!!index)} style={[styles.preset, trace === !!index && {backgroundColor:"#304c9c"}]}>
+        <Text style={ui.link}>{label}</Text>
+      </TouchableOpacity>)}
+    </View>}
+    {allowed === false ? <Text style={ui.hint}>Relatórios disponíveis para administração e supervisão.</Text> : allowed && trace ? <TraceReport /> : <>
       <View style={styles.presets}>{(["today", "week", "month"] as Period[]).map(period => <TouchableOpacity accessibilityRole="button" key={period} style={styles.preset} onPress={() => preset(period)}><Text style={ui.link}>{period === "today" ? "Hoje" : period === "week" ? "Últimos 7 dias" : "Este mês"}</Text></TouchableOpacity>)}</View>
       <View style={styles.columns}><View style={{ flex: 1 }}><Field label="Data inicial" value={start} onChangeText={value => { invalidate(); setStart(value); }} maxLength={10} placeholder="DD/MM/AAAA" keyboardType="numbers-and-punctuation" /></View>
         <View style={{ flex: 1 }}><Field label="Data final" value={end} onChangeText={value => { invalidate(); setEnd(value); }} maxLength={10} placeholder="DD/MM/AAAA" keyboardType="numbers-and-punctuation" /></View></View>
@@ -92,6 +100,41 @@ export default function ReportsScreen() {
     </>}
   </ScrollView></SafeAreaView>;
 }
+function TraceReport() {
+  const [lot, setLot] = useState("");
+  const [page, setPage] = useState<LotHistory | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  async function search(offset = 0) {
+    if (!lot.trim() || loading) return;
+    setLoading(true);
+    setError("");
+    if (!offset) setPage(null);
+    try {
+      const result = await getLotHistory(lot.trim(), offset);
+      setPage(offset && page ? {...result, itens: [...page.itens, ...result.itens]} : result);
+    } catch (e) { setError(inventoryError(e)); }
+    finally { setLoading(false); }
+  }
+  return <>
+    <Text style={ui.hint}>Baixas confirmadas no iApp por lote, em todos os períodos.</Text>
+    <Field label="Código do lote" value={lot} autoCorrect={false} editable={!loading} maxLength={100}
+      onChangeText={value => { setLot(value); setPage(null); setError(""); }}
+      onSubmitEditing={() => search()} returnKeyType="search" />
+    <Action title="Consultar lote" onPress={() => search()} busy={loading} disabled={!lot.trim()} />
+    {!!error && <Text style={ui.error}>{error}</Text>}
+    {page?.itens.length === 0 && <Text style={ui.hint}>Nenhuma baixa confirmada para este lote.</Text>}
+    {page?.itens.map(row => <View key={row.pedidoId + "-" + row.loteId + "-" + row.produtoId} style={ui.card}>
+      <Text style={ui.product}>Pedido {row.pedido} · {row.cliente || row.clienteId}</Text>
+      <Text style={ui.text}>{row.produto || row.produtoId} · Quantidade {quantity(row.quantidade)}</Text>
+      <Text style={ui.text}>Lote {row.lote} · Validade {displayDate(row.validade) || "—"}</Text>
+      <Text style={ui.hint}>Movimento iApp {row.movimentacaoIappId} · {moment(row.registradoEm)}</Text>
+    </View>)}
+    {page?.proximoOffset != null && <Action secondary title="Ver mais" disabled={loading}
+      onPress={() => search(page.proximoOffset ?? 0)} />}
+  </>;
+}
+
 const styles = StyleSheet.create({
   presets: { flexDirection: "row", gap: 8, flexWrap: "wrap" }, preset: { backgroundColor: "#17264a", padding: 10, borderRadius: 8 },
   columns: { flexDirection: "row", gap: 10, alignItems: "flex-start" }, total: { flex: 1, minHeight: 135 }, number: { color: "#a6d4ff", fontSize: 36, fontWeight: "800" },

@@ -4,7 +4,7 @@ O mesmo projeto Expo atende Android, iOS e a versão instalável pelo navegador.
 
 ## Executar em desenvolvimento
 
-1. Use Node.js 22 ou compatível com Expo SDK 54.
+1. Use Node.js 24 com o Expo SDK 58. Se usa nvm, execute `nvm use`.
 2. Execute `npm ci`.
 3. Crie `.env` a partir de `.env.example` e informe `EXPO_PUBLIC_API_URL` com a URL da sua API, incluindo seu contexto (`/api` no perfil Docker; outros perfis podem usar `/v1/stockflow-api`).
 4. Execute `npm start` para o app ou `npm run web` para desenvolvimento web.

@@ -3,6 +3,8 @@ import { api } from "./api";
 
 
 export interface SincOrder {
+  orderSource?: "OMIE" | "IAPP";
+  conferenceAssigneeId?: string | null;
   id: string; // UUID
   externalId: number;
   numeroPedido: string;
@@ -50,7 +52,8 @@ export interface ExternalOrderItem {
   id: string; // UUID
   externalOrder?: any; // Referência ao pedido externo, pode ser omitido ou tipado melhor se necessário
   externalItemId: number;
-  produto: number;
+  produto: number | null;
+  omieProductId?: number | null;
   qtde: number;
   valorUnitario: string; // BigDecimal como string
   dadosAdicionais?: string;
@@ -68,11 +71,26 @@ export interface ExternalOrderItem {
 
 
 export type OrderPeriod = { startDate?: string; endDate?: string };
-export type SyncResult = { processed: number; created: number; updated: number };
+export type OmieOrder = {
+  id: string;
+  numero: string;
+  cliente: string;
+  previsao: string;
+  itens: { codigo: string; descricao: string; quantidade: string; unidade: string }[];
+};
 
-export function sincOrder(period: OrderPeriod = {}): Promise<SyncResult> {
-  return api.post("/orders/sync", null, { params: period, timeout: 300000 })
-    .then(res => res.data as SyncResult);
+export type OmieSync = {
+  novos: number;
+  atualizados: number;
+  pendencias: { pedido: OmieOrder; motivo: string }[];
+};
+
+export async function syncOmieOrders(signal?: AbortSignal) {
+  const response = await api.post<OmieSync>("/orders/sync/omie/separacao", null, {
+    timeout: 300000,
+    signal,
+  });
+  return response.data;
 }
 
 export function getOrders(period: OrderPeriod = {}): Promise<SincOrder[]> {
@@ -102,8 +120,15 @@ export function saveOrderSeparation(id: string, request: SeparationRequest): Pro
 export function getSeparatedOrders(): Promise<SincOrder[]> {
   return api.get("/orders/separados").then(res => res.data as SincOrder[]);
 }
+export function inConference(order: SincOrder) {
+  return order.orderSource === "OMIE" &&
+    ["separado", "conferido", "envio_faturamento", "pronto_faturar"].includes(order.statusInterno ?? "");
+}
+
 export function orderStatusLabel(status?: string): string {
   const labels: Record<string, string> = {
+    conferido: "Conferido", envio_faturamento: "Envio ao faturamento em andamento", pronto_faturar: "Pronto para faturar no Omie",
+    aguardando_vinculo: "Produto sem correspondência no iApp",
     aguardando_separador: "Aguardando separador", separacao: "Em separação",
     separado_com_pendencias: "Separado com pendências", aguardando_conferencia: "Separação concluída", separado: "Separação concluída", cancelado: "Cancelado no Stockflow", faturado: "Faturado",
     completo: "Completo", incompleto: "Incompleto",
@@ -148,4 +173,11 @@ export function cancelOrder(orderId: string, reason: string): Promise<SincOrder>
 
 export function markOrderBilled(orderId: string): Promise<SincOrder> {
   return api.post(`/orders/${orderId}/faturado`).then(res => res.data as SincOrder);
+}
+
+export async function dispatchOmieOrder(id: string) {
+  const response = await api.post<{ orderId: string; status: string }>(
+    `/orders/${id}/envio-faturamento`, null, { timeout: 300000 },
+  );
+  return response.data;
 }

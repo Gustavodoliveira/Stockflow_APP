@@ -1,5 +1,5 @@
 import { Alert } from "@/services/feedback";
-import { setUserInOrder, removeUserFromOrder, sincOrder, getOrders, getSeparatedOrders, orderStatusLabel, OrderPeriod, SincOrder } from "@/services/Order";
+import { inConference, setUserInOrder, removeUserFromOrder, syncOmieOrders, OmieSync, getOrders, getSeparatedOrders, orderStatusLabel, OrderPeriod, SincOrder } from "@/services/Order";
 import { getAllUsers, UserListItem } from "@/services/UserApi";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { LinearGradient } from "expo-linear-gradient";
@@ -11,7 +11,6 @@ import {
   ActivityIndicator,
   TextInput,
   FlatList,
-  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -29,6 +28,12 @@ export default function PedidosScreen() {
   const [loading, setLoading] = useState(false);
   const [pedidos, setPedidos] = useState<SincOrder[]>([]);
 
+  const visibleOrders = separatedOnly ? pedidos : pedidos.filter(order => !inConference(order));
+  const [pending, setPending] = useState<OmieSync["pendencias"]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showPending, setShowPending] = useState(false);
+  const omieRequest = React.useRef<AbortController | null>(null);
+  const [canViewOmie, setCanViewOmie] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -38,6 +43,7 @@ export default function PedidosScreen() {
     getUser().then(async user => {
       const admin = user?.role === "ADMIN";
       setIsAdmin(admin);
+      setCanViewOmie(admin || user?.role === "SUPERVISOR");
       if (admin) {
         try { setUsers((await getAllUsers()).filter(u => u.enabled && u.role === "PICKER")); }
         catch { setMessage("Não foi possível carregar os separadores."); }
@@ -47,6 +53,9 @@ export default function PedidosScreen() {
 
   useFocusEffect(useCallback(() => {
     let active = true;
+    setPending([]);
+    setShowPending(false);
+    setFiltersOpen(false);
     setSeparatedOnly(false);
     setStartDate("");
     setEndDate("");
@@ -60,7 +69,7 @@ export default function PedidosScreen() {
     }).catch(() => {
       if (active) setMessage("Não foi possível carregar os pedidos. Tente atualizar novamente.");
     }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    return () => { active = false; omieRequest.current?.abort(); };
   }, []));
   const [separadores, setSeparadores] = useState<Record<string, string>>({});
   const [users, setUsers] = useState<UserListItem[]>([]);
@@ -102,7 +111,7 @@ export default function PedidosScreen() {
     setLoading(true);
     setMessage("");
     setSeparatedOnly(false);
-    try { await updateList(filter, false); }
+    try { await updateList(filter, false); setFiltersOpen(false); setShowPending(false); }
     catch { setMessage("Não foi possível consultar os pedidos salvos."); }
     finally { setLoading(false); }
   }
@@ -110,26 +119,43 @@ export default function PedidosScreen() {
   async function handleSeparated() {
     if (loading) return;
     setLoading(true); setMessage("");
-    try { await updateList({}, true); setSeparatedOnly(true); setStartDate(""); setEndDate(""); }
+    try { await updateList({}, true); setSeparatedOnly(true); setFiltersOpen(false); setShowPending(false); setStartDate(""); setEndDate(""); }
     catch { setMessage("Não foi possível carregar a lista de pedidos separados."); }
     finally { setLoading(false); }
   }
 
-  async function handleSync() {
-    if (!isAdmin || loading) return;
-    let filter: OrderPeriod;
-    try { filter = period(); }
-    catch (e) { Alert.alert("Período inválido", (e as Error).message); return; }
+  async function loadOmieOrders() {
+    if (!canViewOmie || loading) return;
+    const request = new AbortController();
+    omieRequest.current = request;
     setLoading(true);
     setMessage("");
     try {
-      const result = await sincOrder(filter);
-      setMessage(`Sincronizados: ${result.created} novos e ${result.updated} atualizados.`);
-      await updateList(filter);
+      const result = await syncOmieOrders(request.signal);
+      if (request.signal.aborted) return;
+      setPending(result.pendencias);
+      setShowPending(result.pendencias.length > 0 && !result.novos && !result.atualizados);
+      setFiltersOpen(false);
+      setSeparatedOnly(false);
+      setStartDate("");
+      setEndDate("");
+      const summary = `Omie · ${result.novos} novos · ${result.atualizados} atualizados`;
+      try {
+        const list = await getOrders();
+        if (request.signal.aborted) return;
+        setPedidos(list);
+        initSeparadores(list);
+        setMessage(summary);
+        await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(list));
+      } catch {
+        if (!request.signal.aborted) setMessage(summary + ". Atualize a lista de pedidos salvos.");
+      }
     } catch (e: any) {
-      setMessage(e?.response?.data?.message ?? "Não foi possível concluir a sincronização. Atualize a lista antes de tentar novamente.");
+      if (!request.signal.aborted) {
+        setMessage(e?.response?.data?.message ?? "Não foi possível confirmar a sincronização. Confira os pedidos salvos.");
+      }
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
     }
   }
 
@@ -178,7 +204,9 @@ export default function PedidosScreen() {
         );
         setPedidos(updatedPedidos);
         await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(updatedPedidos));
-        console.log("Separador salvo com sucesso.");
+        setMessage(assigned.statusInterno === "aguardando_vinculo"
+          ? "Separador salvo. Há produtos sem correspondência única no iApp."
+          : "Separador salvo. Reservas calculadas por validade (FEFO).");
       } catch (e: any) {
         Alert.alert("Não foi possível reservar", e?.response?.data?.message ?? "Verifique o saldo e tente novamente.");
       } finally { setLoading(false); }
@@ -220,89 +248,124 @@ export default function PedidosScreen() {
     >
       <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
         <View style={styles.header}>
-          <Image
-            source={require("../../assets/images/Logo futurista ASTRALIS com estrela.png")}
-            style={styles.logo}
-            resizeMode="contain"
-          />
+          <Text style={styles.title}>Pedidos</Text>
+          <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }}
+            onPress={() => setFiltersOpen(open => !open)} disabled={loading}>
+            <Text style={styles.link}>{filtersOpen ? "Fechar filtros" : "Filtros"}</Text>
+          </TouchableOpacity>
         </View>
         <View style={styles.content}>
-          <Text style={styles.title}>{separatedOnly ? "Pedidos separados" : "Pedidos"}</Text>
-          <Button title="Ver pedidos separados" onPress={handleSeparated} disabled={loading} />
-          <Text style={styles.cardSub}>Sincronização automática a cada 30 minutos.</Text>
-          <Text style={styles.cardSub}>Período de criação do pedido (opcional)</Text>
-          <View style={{ flexDirection: "row", gap: 8, marginVertical: 10 }}>
-            <TextInput accessibilityLabel="Data inicial" placeholder="De: DD/MM/AAAA"
-              placeholderTextColor="#8bb4da" value={startDate} onChangeText={setStartDate}
-              editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
-            <TextInput accessibilityLabel="Data final" placeholder="Até: DD/MM/AAAA"
-              placeholderTextColor="#8bb4da" value={endDate} onChangeText={setEndDate}
-              editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
-          </View>
-          <Button title="Pesquisar pedidos salvos" onPress={() => handleSearch()} disabled={loading} />
-          <Button title="Limpar período e atualizar lista" onPress={() => handleSearch(true)} disabled={loading} />
-          {isAdmin && <Button
-            title={startDate || endDate ? "Sincronizar período com iApp" : "Sincronizar todos com iApp"}
-            onPress={handleSync} loading={loading} disabled={loading}
-          />}
-          {!!message && <Text accessibilityLiveRegion="polite" style={styles.cardSub}>{message}</Text>}
-          {loading && (
-            <ActivityIndicator color="#7ec8ff" style={{ marginTop: 24 }} />
+          {canViewOmie && (
+            <Button title="Sincronizar com Omie" icon="sync-outline" style={styles.sync}
+              onPress={loadOmieOrders} disabled={loading} />
           )}
-          <FlatList
-            data={pedidos}
-            keyExtractor={(item) => String(item.id)}
-            style={styles.list}
-            renderItem={({ item }) => (
-              <View style={styles.card}>
-                <TouchableOpacity
-                  onPress={() => router.push(`/pedido/${item.id}`)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.cardTitle}>
-                    Pedido: {item.numeroPedido}
-                  </Text>
-                  <Text style={styles.cardSub}>
-                    Cliente: {item.nomeCliente || "-"}
-                  </Text>
-                  <Text style={styles.cardSub}>
-                    Status: {item.status || "-"}
-                  </Text>
-                  <Text style={styles.cardSub}>{orderStatusLabel(item.statusInterno)}</Text>
-                  {item.itens.some(product => product.missingQuantity > 0) &&
-                    <Text style={styles.cardSub}>Há itens faltantes — abra para ver as quantidades.</Text>}
-                </TouchableOpacity>
-                {isAdmin && <TouchableOpacity
-                  style={[
-                    styles.userIdButton,
-                    separadores[item.id] ? styles.userIdSelected : null,
-                  ]}
-                  disabled={["cancelado", "faturado"].includes(item.statusInterno ?? "") || loading}
-                  onPress={() => openUserSelect(item.id)}
-                >
-                  <Text
-                    style={[
-                      styles.userIdText,
-                      separadores[item.id] ? styles.userIdTextSelected : null,
-                    ]}
-                  >
-                    {separadores[item.id]
-                      ? `Separador: ${getUserNameById(separadores[item.id])}`
-                      : "Selecionar Separador"}
-                  </Text>
-                </TouchableOpacity>}
-                {isAdmin && !!item.userId && !["cancelado", "faturado"].includes(item.statusInterno ?? "") && <TouchableOpacity disabled={loading} onPress={() => handleUnassign(item.id)}>
-                  <Text style={styles.cardSub}>Retirar separador e liberar reserva</Text>
-                </TouchableOpacity>}
-                {!isAdmin && <Text style={styles.cardSub}>{item.userId ? "Separador atribuído" : "Aguardando atribuição"}</Text>}
+          {filtersOpen && (
+            <View style={styles.filters}>
+              <Text style={styles.cardSub}>Filtrar pedidos salvos por data de criação</Text>
+              <View style={{ flexDirection: "row", gap: 8, marginVertical: 10 }}>
+                <TextInput accessibilityLabel="Data inicial" placeholder="De: DD/MM/AAAA"
+                  placeholderTextColor="#8bb4da" value={startDate} onChangeText={setStartDate}
+                  editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
+                <TextInput accessibilityLabel="Data final" placeholder="Até: DD/MM/AAAA"
+                  placeholderTextColor="#8bb4da" value={endDate} onChangeText={setEndDate}
+                  editable={!loading} maxLength={10} style={{ flex: 1, color: "#fff", padding: 10, borderWidth: 1, borderColor: "#467cb5", borderRadius: 8 }} />
               </View>
-            )}
-            ListEmptyComponent={
-              !loading && pedidos.length === 0 ? (
-                <Text style={styles.empty}>{separatedOnly ? "Nenhum pedido separado." : "Nenhum pedido sincronizado."}</Text>
-              ) : null
-            }
-          />
+              <View style={styles.actions}>
+                <TouchableOpacity disabled={loading} onPress={() => handleSearch(true)}><Text style={styles.link}>Limpar</Text></TouchableOpacity>
+                <TouchableOpacity disabled={loading} onPress={handleSeparated}><Text style={styles.link}>Só separados</Text></TouchableOpacity>
+                <TouchableOpacity disabled={loading} onPress={() => handleSearch()}><Text style={styles.link}>Aplicar</Text></TouchableOpacity>
+              </View>
+            </View>
+          )}
+          {!!message && <Text accessibilityLiveRegion="polite" style={styles.cardSub}>{message}</Text>}
+          {loading && showPending && <ActivityIndicator color="#7ec8ff" />}
+          <View style={styles.actions}>
+            <Text style={styles.cardSub}>{showPending ? "Pendências do Omie" : separatedOnly ? "Separados" : "Salvos"} ({showPending ? pending.length : visibleOrders.length})</Text>
+            {pending.length > 0 && <TouchableOpacity disabled={loading} onPress={() => setShowPending(value => !value)}>
+              <Text style={styles.link}>{showPending ? "Ver salvos" : `Pendências (${pending.length})`}</Text>
+            </TouchableOpacity>}
+          </View>
+          {showPending ? (
+            <>
+              <FlatList
+                data={pending}
+                keyExtractor={item => item.pedido.id}
+                style={styles.list}
+                renderItem={({ item: { pedido: item, motivo } }) => (
+                  <View style={styles.card}>
+                    <Text style={styles.cardTitle}>Pedido {item.numero || item.id}</Text>
+                    <Text style={styles.warning}>{motivo}</Text>
+                    <Text style={styles.cardSub}>Código do cliente: {item.cliente}</Text>
+                    {!!item.previsao && <Text style={styles.cardSub}>Previsão: {item.previsao}</Text>}
+                    {item.itens.map((line, index) => (
+                      <Text key={index} style={styles.cardSub}>
+                        {line.quantidade} {line.unidade} · {line.descricao || "Produto"} · {line.codigo}
+                      </Text>
+                    ))}
+                  </View>
+                )}
+              />
+            </>
+          ) : (
+              <>
+              <FlatList
+                data={visibleOrders}
+                refreshing={loading}
+                onRefresh={() => separatedOnly ? handleSeparated() : handleSearch()}
+                keyExtractor={(item) => String(item.id)}
+                style={styles.list}
+                renderItem={({ item }) => (
+                  <View style={styles.card}>
+                    <TouchableOpacity
+                      onPress={() => router.push(`/pedido/${item.id}`)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.cardTitle}>
+                        Pedido: {item.numeroPedido}
+                      </Text>
+                      <Text style={styles.cardSub}>
+                        Cliente: {item.nomeCliente || item.cliente}
+                      </Text>
+                      <Text style={styles.cardSub}>
+                        Status: {item.status || "-"}
+                      </Text>
+                      <Text style={styles.cardSub}>{orderStatusLabel(item.statusInterno)}</Text>
+                      {item.userId && !inConference(item) && item.itens.some(product => product.produto != null && product.reservedQuantity < product.qtde) &&
+                        <Text style={styles.cardSub}>Estoque insuficiente para reservar todos os itens.</Text>}
+                    </TouchableOpacity>
+                    {isAdmin && !inConference(item) && <TouchableOpacity
+                      style={[
+                        styles.userIdButton,
+                        separadores[item.id] ? styles.userIdSelected : null,
+                      ]}
+                      disabled={["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(item.statusInterno ?? "") || loading}
+                      onPress={() => openUserSelect(item.id)}
+                    >
+                      <Text
+                        style={[
+                          styles.userIdText,
+                          separadores[item.id] ? styles.userIdTextSelected : null,
+                        ]}
+                      >
+                        {separadores[item.id]
+                          ? `Separador: ${getUserNameById(separadores[item.id])}`
+                          : "Selecionar Separador"}
+                      </Text>
+                    </TouchableOpacity>}
+                    {isAdmin && !inConference(item) && !!item.userId && !["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(item.statusInterno ?? "") && <TouchableOpacity disabled={loading} onPress={() => handleUnassign(item.id)}>
+                      <Text style={styles.cardSub}>Retirar separador e liberar reserva</Text>
+                    </TouchableOpacity>}
+                    {!isAdmin && <Text style={styles.cardSub}>{item.userId ? "Separador atribuído" : "Aguardando atribuição"}</Text>}
+                  </View>
+                )}
+                ListEmptyComponent={
+                  !loading && visibleOrders.length === 0 ? (
+                    <Text style={styles.empty}>{separatedOnly ? "Nenhum pedido separado." : "Nenhum pedido em aberto."}</Text>
+                  ) : undefined
+                }
+              />
+              </>
+          )}
           <Modal
             visible={modalVisible}
             transparent
@@ -445,8 +508,12 @@ const styles = StyleSheet.create({
   },
   gradient: { flex: 1 },
   container: { flex: 1 },
-  header: { paddingHorizontal: 16, paddingTop: 12, alignItems: "flex-start" },
-  logo: { width: 80, height: 80 },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: 16 },
+  sync: { alignSelf: "stretch", marginHorizontal: 16, marginBottom: 10 },
+  link: { color: "#8bd5ff", fontWeight: "600", paddingVertical: 10 },
+  warning: { color: "#ffcc80", marginVertical: 6 },
+  filters: { width: "100%", paddingHorizontal: 16 },
+  actions: { width: "100%", paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   content: {
     flex: 1,
     alignItems: "center",

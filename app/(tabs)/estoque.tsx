@@ -106,9 +106,9 @@ export default function EstoqueScreen() {
           renderItem={({ item }) => <TouchableOpacity style={styles.card} onPress={() => openProduct(item)}>
             <Text style={styles.cardTitle}>{item.descricao}</Text><Text style={styles.text}>{item.identificacao} · {item.unidadeMedida}</Text>
             <Text style={styles.hint}>Ver lotes e galpões</Text>
-          </TouchableOpacity>} ListEmptyComponent={searched && !loading && !error ? <Text style={styles.text}>Nenhum produto encontrado neste filtro.</Text> : null} />
+          </TouchableOpacity>} ListEmptyComponent={searched && !loading && !error ? <Text style={styles.text}>Nenhum produto encontrado neste filtro.</Text> : undefined} />
         : <FlatList data={lots} keyExtractor={item => String(item.id)} renderItem={({ item }) => lotCard(item)}
-          ListEmptyComponent={searched && !loading && !error ? <Text style={styles.text}>Nenhum lote encontrado neste filtro.</Text> : null} />}
+          ListEmptyComponent={searched && !loading && !error ? <Text style={styles.text}>Nenhum lote encontrado neste filtro.</Text> : undefined} />}
       </View>
       <Modal visible={warehouseModal} transparent animationType="slide" onRequestClose={() => setWarehouseModal(false)}>
         <View style={styles.overlay}><View style={styles.modal}>

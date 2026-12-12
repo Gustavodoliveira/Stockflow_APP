@@ -4,7 +4,7 @@ import { AUTH_STORAGE_KEY } from "@/services/authStorage";
 import { clearAuth, getToken, isTokenExpired } from "@/services/auth";
 import { Slot, useRouter, useSegments } from "expo-router";
 import { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 function AuthGuard() {
@@ -30,10 +30,13 @@ function AuthGuard() {
       if (isMounted) setChecked(true);
     }
     check();
-    const changed = (event: StorageEvent) => { if(event.key === AUTH_STORAGE_KEY || event.key === null) void check(); };
-    if(typeof window !== "undefined") window.addEventListener("storage", changed);
+    const storageWindow = Platform.OS === "web" && typeof window !== "undefined" ? window : null;
+    const changed = (event: StorageEvent) => {
+      if (event.key === AUTH_STORAGE_KEY || event.key === null) void check();
+    };
+    storageWindow?.addEventListener("storage", changed);
     return () => {
-      if(typeof window !== "undefined") window.removeEventListener("storage", changed);
+      storageWindow?.removeEventListener("storage", changed);
       isMounted = false;
     };
   }, [segments]);

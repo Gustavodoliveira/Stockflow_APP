@@ -2,9 +2,10 @@ import { StyleSheet, TextInput, TextInputProps, View } from "react-native";
 
 type InputProps = TextInputProps & {
   icon?: React.ReactNode;
+  suffix?: React.ReactNode;
 };
 
-export function Input({ icon, style, ...props }: InputProps) {
+export function Input({ icon, suffix, style, ...props }: InputProps) {
   return (
     <View style={styles.container}>
       {icon && <View style={styles.icon}>{icon}</View>}
@@ -13,6 +14,7 @@ export function Input({ icon, style, ...props }: InputProps) {
         placeholderTextColor="#4a5a8a"
         {...props}
       />
+      {suffix}
     </View>
   );
 }

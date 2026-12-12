@@ -21,3 +21,18 @@ export function reportToday(): string {
 export function reportDayOffset(day: string, offset: number): string {
   const date = new Date(`${day}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + offset); return date.toISOString().slice(0, 10);
 }
+
+export type LotHistory = {
+  itens: {
+    pedidoId: string; pedido: string; cliente: string | null; clienteId: number;
+    produto: string | null; produtoId: number; lote: string; loteId: number;
+    validade: string | null; quantidade: number; registradoEm: string; movimentacaoIappId: number;
+  }[];
+  proximoOffset: number | null;
+};
+
+export async function getLotHistory(lote: string, offset = 0) {
+  return (await api.get<LotHistory>("/reports/rastreabilidade", {
+    params: { lote, offset, limite: 20 }, timeout: 60000,
+  })).data;
+}

@@ -3,27 +3,38 @@ import { Tabs, useSegments } from "expo-router";
 import { useEffect, useState } from "react";
 import { getUser } from "@/services/auth";
 
+const activeTint = "#7ec8ff";
+const inactiveTint = "#3a4a6a";
+
 type IoniconsName = React.ComponentProps<typeof Ionicons>["name"];
 
 function TabIcon({
   name,
-  color,
+  focused,
   size,
 }: {
   name: IoniconsName;
-  color: string;
+  focused: boolean;
   size: number;
 }) {
-  return <Ionicons name={name} size={size} color={color} />;
+  return <Ionicons name={name} size={size} color={focused ? activeTint : inactiveTint} />;
 }
 
 export default function TabsLayout() {
   const segments = useSegments();
   const route = segments.join("/");
+  const [canConfer, setCanConfer] = useState(false);
   const [canViewReports, setCanViewReports] = useState(false);
   useEffect(() => {
     let active = true;
-    getUser().then(user => { if(active) setCanViewReports(["ADMIN","SUPERVISOR"].includes(user?.role.replace(/^ROLE_/,"") ?? "")); }).catch(() => { if(active) setCanViewReports(false); });
+    getUser().then(user => {
+      if (!active) return;
+      const role = user?.role.replace(/^ROLE_/, "") ?? "";
+      setCanViewReports(["ADMIN", "SUPERVISOR"].includes(role));
+      setCanConfer(["ADMIN", "SUPERVISOR", "CONFERENT"].includes(role));
+    }).catch(() => {
+      if (active) { setCanViewReports(false); setCanConfer(false); }
+    });
     return () => { active = false; };
   }, [route]);
   return (
@@ -38,8 +49,8 @@ export default function TabsLayout() {
           paddingBottom: 8,
           paddingTop: 6,
         },
-        tabBarActiveTintColor: "#7ec8ff",
-        tabBarInactiveTintColor: "#3a4a6a",
+        tabBarActiveTintColor: activeTint,
+        tabBarInactiveTintColor: inactiveTint,
         tabBarLabelStyle: {
           fontSize: 10,
           fontWeight: "600",
@@ -56,8 +67,8 @@ export default function TabsLayout() {
         name="estoque"
         options={{
           title: "Estoque",
-          tabBarIcon: ({ color, size }) => (
-            <TabIcon name="cube-outline" color={color} size={size} />
+          tabBarIcon: ({ focused, size }) => (
+            <TabIcon name="cube-outline" focused={focused} size={size} />
           ),
         }}
       />
@@ -65,23 +76,27 @@ export default function TabsLayout() {
         name="pedidos"
         options={{
           title: "Pedidos",
-          tabBarIcon: ({ color, size }) => (
-            <TabIcon name="receipt-outline" color={color} size={size} />
+          tabBarIcon: ({ focused, size }) => (
+            <TabIcon name="receipt-outline" focused={focused} size={size} />
           ),
         }}
       />
+      <Tabs.Screen name="conferencia" options={{
+        title: "Conferência", href: canConfer ? undefined : null,
+        tabBarIcon: ({ focused, size }) => <TabIcon name="clipboard-outline" focused={focused} size={size} />,
+      }} />
       <Tabs.Screen
         name="producao"
         options={{
           title: "Produção",
-          tabBarIcon: ({ color, size }) => (
-            <TabIcon name="construct-outline" color={color} size={size} />
+          tabBarIcon: ({ focused, size }) => (
+            <TabIcon name="construct-outline" focused={focused} size={size} />
           ),
         }}
       />
       <Tabs.Screen name="relatorios" options={{
         title: "Relatórios", href: canViewReports ? undefined : null,
-        tabBarIcon: ({ color, size }) => <TabIcon name="bar-chart-outline" color={color} size={size} />,
+        tabBarIcon: ({ focused, size }) => <TabIcon name="bar-chart-outline" focused={focused} size={size} />,
       }} />
       <Tabs.Screen
         name="login"

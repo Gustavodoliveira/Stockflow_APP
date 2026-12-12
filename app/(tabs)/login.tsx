@@ -18,18 +18,20 @@ import { SafeAreaView } from "react-native-safe-area-context";
 export default function LoginScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
   async function handleLogin() {
-    if (!email || !password) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
       Alert.alert("Atenção", "Preencha e-mail e senha.");
       return;
     }
 
     setLoading(true);
     try {
-      const response = await login({ email, password });
+      const response = await login({ email: normalizedEmail, password });
       await saveAuth(response.token, response.user);
       router.replace("/(tabs)");
     } catch (error: any) {
@@ -64,6 +66,8 @@ export default function LoginScreen() {
           <View style={styles.form}>
             <Input
               placeholder="E-mail"
+              autoCorrect={false}
+              autoComplete="email"
               keyboardType="email-address"
               autoCapitalize="none"
               value={email}
@@ -73,7 +77,20 @@ export default function LoginScreen() {
 
             <Input
               placeholder="Senha"
-              secureTextEntry
+              secureTextEntry={!showPassword}
+              suffix={
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={showPassword ? "Ocultar senha" : "Mostrar senha"}
+                  hitSlop={10}
+                  onPress={() => setShowPassword(visible => !visible)}
+                >
+                  <Ionicons name={showPassword ? "eye-off-outline" : "eye-outline"} size={22} color="#7ec8ff" />
+                </TouchableOpacity>
+              }
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
               value={password}
               onChangeText={setPassword}
               icon={

@@ -1,5 +1,5 @@
 import { Alert } from "@/services/feedback";
-import { getRawOrder, saveOrderSeparation, refreshOrderProductLots, cancelOrder, markOrderBilled, scanOrderLot, downloadOrderReceipt, orderStatusLabel, SincOrder, SeparationRequest } from "@/services/Order";
+import { inConference, getRawOrder, saveOrderSeparation, refreshOrderProductLots, cancelOrder, markOrderBilled, scanOrderLot, downloadOrderReceipt, orderStatusLabel, SincOrder, SeparationRequest } from "@/services/Order";
 import { getUser } from "@/services/auth";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -13,6 +13,7 @@ export default function SeparacaoScreen() {
   const router = useRouter();
   const [pedido, setPedido] = useState<SincOrder | null>(null);
   const [refreshing, setRefreshing] = useState<string | null>(null);
+  const [canConfer, setCanConfer] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [canCancel, setCanCancel] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
@@ -46,8 +47,10 @@ export default function SeparacaoScreen() {
         if (!active) return;
         hydrate(order);
         setIsAdmin(user?.role === "ADMIN");
-        setCanEdit(!["cancelado", "faturado"].includes(order.statusInterno ?? "") && !!order.userId && !!user && (user.role === "ADMIN" || user.id === order.userId));
-        setCanCancel(!["cancelado", "faturado"].includes(order.statusInterno ?? "") && !!user && (user.role === "ADMIN" || user.id === order.userId));
+        setCanConfer(user?.role === "ADMIN" || user?.role === "SUPERVISOR"
+          || (user?.role === "CONFERENT" && user.id === order.conferenceAssigneeId));
+        setCanEdit(!inConference(order) && !["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(order.statusInterno ?? "") && !!order.userId && !!user && (user.role === "ADMIN" || user.id === order.userId));
+        setCanCancel(!["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(order.statusInterno ?? "") && !!user && (user.role === "ADMIN" || user.id === order.userId));
       } catch { if (active) setError("Não foi possível carregar o pedido. Volte e tente novamente."); }
       finally { if (active) setLoading(false); }
     })();
@@ -111,8 +114,15 @@ export default function SeparacaoScreen() {
     try {
       const saved = await saveOrderSeparation(pedido.id, request);
       hydrate(saved);
+      if (submitForCheck && inConference(saved)) {
+        setCanEdit(false);
+        router.replace(canConfer ? "/(tabs)/conferencia" : "/(tabs)/pedidos");
+        Alert.alert("Separação concluída", `Pedido ${saved.numeroPedido} enviado para a fila de conferência.`,
+          [{text: "Abrir cupom 80 mm", onPress: () => { void downloadReceipt(); }}, {text: "OK"}]);
+        return;
+      }
       Alert.alert("Salvo", submitForCheck
-        ? `${orderStatusLabel(saved.statusInterno)}. OK. Separação registrada. A conferência e a baixa de estoque ficam no iApp.`
+        ? `${orderStatusLabel(saved.statusInterno)}. OK. Separação registrada. A separação não movimenta estoque.`
         : "Andamento da separação salvo.",
         submitForCheck ? [{ text: "Abrir cupom 80 mm", onPress: () => { void downloadReceipt(); } },
           { text: "Voltar aos pedidos", onPress: () => router.replace("/(tabs)/pedidos") }] : undefined);
@@ -157,7 +167,7 @@ export default function SeparacaoScreen() {
   function confirmCancel() {
     if (!pedido || !canCancel || saving || scanning || refreshing) return;
     if (!cancelReason.trim()) { Alert.alert("Informe o motivo", "Preencha o motivo do cancelamento."); return; }
-    Alert.alert("Cancelar pedido no Stockflow?", "As reservas serão liberadas. O cancelamento no iApp também deve ser feito lá.", [
+    Alert.alert("Cancelar pedido no Stockflow?", `As reservas locais serão liberadas. O pedido no ${pedido.orderSource === "OMIE" ? "Omie" : "iApp"} continuará inalterado.`, [
       { text: "Voltar", style: "cancel" },
       { text: "Cancelar pedido", style: "destructive", onPress: async () => {
         setSaving(true);
@@ -180,22 +190,23 @@ export default function SeparacaoScreen() {
           <Text style={styles.value}>Pedido {pedido.numeroPedido}</Text>
           <Text style={styles.label}>{pedido.nomeCliente ?? "Cliente não informado"}</Text>
           <Text style={styles.value}>{orderStatusLabel(pedido.statusInterno)}</Text>
-          <Text style={styles.itemSub}>{pedido.statusInterno === "faturado" ? "Faturamento confirmado. Reservas internas liberadas; histórico preservado." : pedido.statusInterno === "cancelado" ? "Pedido cancelado. Reservas liberadas." : totalMissing > 0 ? "Há itens faltantes. Busque lotes novamente por produto ou conclua com pendências." : "Todos os itens separados. Conclua para registrar o OK e gerar o cupom."}</Text>
+          <Text style={styles.itemSub}>{inConference(pedido) ? (pedido.statusInterno === "separado" ? "Aguardando conferência por outra pessoa." : "Estoque no iApp · Faturamento no Omie") : pedido.statusInterno === "faturado" ? "Faturamento confirmado. Reservas internas liberadas; histórico preservado." : pedido.statusInterno === "cancelado" ? "Pedido cancelado. Reservas liberadas." : !pedido.userId ? "Ao atribuir o separador, o sistema reserva os lotes disponíveis por ordem de validade." : pedido.statusInterno === "aguardando_vinculo" ? "Alguns produtos não têm correspondência única no iApp. Confira o código e a unidade no cadastro." : totalMissing > 0 ? "Há itens faltantes. Busque lotes novamente por produto ou conclua com pendências." : "Todos os itens separados. Conclua para registrar o OK e gerar o cupom."}</Text>
           {pedido.billedAt && <Text style={styles.bipeConfirmed}>Faturamento confirmado por {pedido.billedByName} em {new Date(pedido.billedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</Text>}
           {pedido.statusInterno === "cancelado" && <Text style={styles.bipeError}>Cancelado por {pedido.cancelledByName}{pedido.cancelledAt ? ` em ${new Date(pedido.cancelledAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}` : ""}: {pedido.cancellationReason}</Text>}
-          {!canEdit && !["cancelado", "faturado"].includes(pedido.statusInterno ?? "") && <Text style={styles.bipeError}>{pedido.userId ? "Somente o separador atribuído ou o administrador pode editar." : "Aguardando atribuição de separador."}</Text>}
+          {!canEdit && !inConference(pedido) && !["cancelado", "faturado", "conferido", "envio_faturamento", "pronto_faturar"].includes(pedido.statusInterno ?? "") && <Text style={styles.bipeError}>{pedido.userId ? "Somente o separador atribuído ou o administrador pode editar." : "Aguardando atribuição de separador."}</Text>}
         </View>
         {pedido.itens.map(item => {
           const reserved = (item.reservas ?? []).reduce((sum, r) => sum + r.quantity, 0);
           const picked = (item.reservas ?? []).reduce((sum, r) => sum + quantity(r.id), 0);
           const missing = Math.max(0, item.qtde - picked);
           return <View key={item.id} style={styles.card}>
-            <Text style={styles.itemName}>{item.nomeProduto ?? `Produto ${item.produto}`}</Text>
+            <Text style={styles.itemName}>{item.nomeProduto || `Produto ${item.produto ?? item.omieProductId}`}</Text>
             <Text style={styles.itemQtde}>Pedido: {item.qtde} · Reservado: {reserved} · Separado: {picked} {item.unidade ?? ""}</Text>
-            <Text style={missing > 0 ? styles.bipeError : styles.bipeConfirmed}>Faltante: {missing}</Text>
+            {pedido.userId && item.produto == null && <Text style={styles.bipeError}>Sem correspondência automática no iApp.</Text>}
+            {!!pedido.userId && item.produto != null && <Text style={missing > 0 ? styles.bipeError : styles.bipeConfirmed}>Faltante: {missing}</Text>}
             {missing > 0 && canEdit && <TouchableOpacity style={styles.finalizarBtn} disabled={saving || !!scanning || !!refreshing}
               onPress={() => refreshProduct(item.id)}><Text style={styles.finalizarBtnText}>{refreshing === item.id ? "Buscando lotes..." : "Buscar lotes deste produto"}</Text></TouchableOpacity>}
-            {reserved < item.qtde && <Text style={styles.itemSub}>Sem lote disponível para {item.qtde - reserved} {item.unidade ?? ""}.</Text>}
+            {!!pedido.userId && item.produto != null && reserved < item.qtde && <Text style={styles.itemSub}>Sem lote disponível para {item.qtde - reserved} {item.unidade ?? ""}.</Text>}
             {(item.reservas ?? []).map(r => <View key={r.id} style={styles.itemRow}>
               <Text style={styles.itemName}>Lote {r.lote}</Text>
               <Text style={styles.itemSub}>Validade: {r.dataValidade ?? "—"} · Local: {r.localizacao ?? "—"}</Text>
@@ -228,7 +239,12 @@ export default function SeparacaoScreen() {
           <TouchableOpacity style={styles.finalizarBtn} disabled={downloading} onPress={downloadReceipt}>
             <Text style={styles.finalizarBtnText}>{downloading ? "Abrindo cupom..." : "Baixar / imprimir cupom 80 mm"}</Text>
           </TouchableOpacity>}
-        {isAdmin && ["separado", "separado_com_pendencias"].includes(pedido.statusInterno ?? "") &&
+        {canConfer && inConference(pedido) &&
+          <TouchableOpacity style={styles.finalizarBtn}
+            onPress={() => router.push({pathname: "/conferencia/[id]", params: {id: pedido.id}})}>
+            <Text style={styles.finalizarBtnText}>Abrir conferência</Text>
+          </TouchableOpacity>}
+        {isAdmin && pedido.orderSource !== "OMIE" && ["separado", "separado_com_pendencias"].includes(pedido.statusInterno ?? "") &&
           <TouchableOpacity style={[styles.finalizarBtn, styles.finalizarBtnCompleto]} disabled={saving || !!scanning || !!refreshing} onPress={confirmBilled}>
             <Text style={styles.finalizarBtnText}>{saving ? "Registrando..." : "Marcar como faturado e liberar reservas"}</Text>
           </TouchableOpacity>}
@@ -240,7 +256,7 @@ export default function SeparacaoScreen() {
             <Text style={styles.finalizarBtnText}>Cancelar pedido e liberar reservas</Text>
           </TouchableOpacity>
         </View>}
-        {canEdit && <>
+        {canEdit && pedido.statusInterno !== "aguardando_vinculo" && <>
           <TouchableOpacity style={[styles.finalizarBtn, styles.finalizarBtnIncompleto]} disabled={saving || !!scanning || !!refreshing} onPress={() => save(false)}>
             <Text style={styles.finalizarBtnText}>{saving ? "Salvando..." : "Salvar andamento"}</Text>
           </TouchableOpacity>
